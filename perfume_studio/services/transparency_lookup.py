@@ -69,7 +69,8 @@ def resolve_local_identity(db, name: str):
         return {'cas':row['cas'],'principal_name':row['principal_name'] or row['alias'],
                 'source':row['source'],'confidence':float(row['confidence'] or 1.0),
                 'notes':row['notes'] or '','match_type':'alias'}
-    return None
+    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity
+    return resolve_catalogue_identity(db, name)
 
 
 def unresolved_identity_reason(name: str) -> str:

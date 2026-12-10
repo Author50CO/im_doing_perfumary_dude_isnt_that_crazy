@@ -1,0 +1,167 @@
+{
+  "built_at": "2026-12-10T06:09:06+00:00",
+  "products": 5066,
+  "aliases": 19625,
+  "distinct_cas": 1592,
+  "products_with_cas": 3165,
+  "by_source": {
+    "Bundled identity snapshot": 211,
+    "Fraterworks": 1384,
+    "Givaudan": 157,
+    "IFRA NCS 51": 302,
+    "IFRA Standards 51": 263,
+    "Perfumer's Apprentice": 1214,
+    "PerfumersWorld": 583,
+    "PubChem": 185,
+    "Symrise": 211,
+    "Synarome": 118,
+    "dsm-firmenich": 438
+  },
+  "with_cas_by_source": {
+    "Bundled identity snapshot": 211,
+    "Fraterworks": 239,
+    "Givaudan": 52,
+    "IFRA NCS 51": 302,
+    "IFRA Standards 51": 260,
+    "Perfumer's Apprentice": 775,
+    "PerfumersWorld": 533,
+    "PubChem": 185,
+    "Symrise": 211,
+    "Synarome": 90,
+    "dsm-firmenich": 307
+  },
+  "sources": {
+    "Bundled identity snapshot": {
+      "url": "",
+      "status": "bundled",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Existing reviewed application seed; original source attribution retained in metadata."
+    },
+    "Fraterworks": {
+      "url": "https://fraterworks.com/products",
+      "status": "partial",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Product feed plus explicit product-page CAS fields; descriptive comparisons excluded. Detail pages downloaded: 314; failed: 213. Product-feed records without detail evidence may have no CAS."
+    },
+    "Givaudan": {
+      "url": "https://www.givaudan.com/fragrance-beauty/fragrance-ingredients-business/library-molecules",
+      "status": "partial",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Public molecule library and individual CAS fields. Detail pages downloaded: 52; failed: 105. Product-feed records without detail evidence may have no CAS."
+    },
+    "IFF": {
+      "url": "https://www.iff.com/scent/ingredients-compendium/",
+      "status": "blocked",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Direct download returned HTTP 403; supplier listings retain manufacturer attribution separately."
+    },
+    "IFRA NCS 51": {
+      "url": "https://ifrafragrance.org/safe-use/library",
+      "status": "bundled",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Natural material names and their own CAS fields; constituent CAS numbers are not product aliases."
+    },
+    "IFRA Standards 51": {
+      "url": "https://ifrafragrance.org/safe-use/library",
+      "status": "bundled",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Bundled amendment 51 workbook; not a claim of current regulatory coverage."
+    },
+    "IFRA Transparency": {
+      "url": "https://ifrafragrance.org/transparency-list",
+      "status": "blocked",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Direct catalogue download returned HTTP 403. Not substituted with the restricted-substance list."
+    },
+    "Perfumer's Apprentice": {
+      "url": "https://shop.perfumersapprentice.com/c-244-all-fragrance-ingredients.aspx",
+      "status": "collected",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Structured product-summary CAS and chemical-name fields."
+    },
+    "PerfumersWorld": {
+      "url": "https://www.perfumersworld.com/aroma-ingredients.php",
+      "status": "collected",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Aroma ingredient product pages, explicit CAS and synonyms fields."
+    },
+    "PubChem": {
+      "url": "https://pubchem.ncbi.nlm.nih.gov/docs/pug-rest",
+      "status": "targeted",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Targeted CAS-to-synonym enrichment; no whole-PubChem import."
+    },
+    "Symrise": {
+      "url": "https://www.symrise.com/scent-and-care/aroma-molecules/perfumery-ingredients/",
+      "status": "collected",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Public perfumery ingredient table, not the flavour-only catalogue."
+    },
+    "Synarome": {
+      "url": "https://synarome.com/compendium/",
+      "status": "collected",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Public compendium, explicit CAS fields; bases without CAS retained."
+    },
+    "The Good Scents Company": {
+      "url": "https://www.thegoodscentscompany.com/",
+      "status": "blocked",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Direct download returned HTTP 403; no data imported from the unrelated thegoodscents.company site."
+    },
+    "dsm-firmenich": {
+      "url": "https://studio.dsm-firmenich.com/ingredients/Ingredient-Catalog",
+      "status": "collected",
+      "retrieved_at": "2026-12-10T05:50:21+00:00",
+      "notes": "Public perfumery catalogue search, filter type:ingredient_perfume."
+    }
+  },
+  "unified_view": {
+    "name": "ingredients",
+    "columns": [
+      "CAS",
+      "IFRA",
+      "NAMES",
+      "Source"
+    ],
+    "rows": 1592,
+    "ifra_standards": 263,
+    "ifra_limits": 4734,
+    "ncs_contributions": 1028,
+    "dataset_amendment": 51
+  },
+  "detail_page_coverage": {
+    "Fraterworks": {
+      "downloaded": 314,
+      "failed": 213,
+      "http_errors": {
+        "429": 213
+      }
+    },
+    "PerfumersWorld": {
+      "downloaded": 583,
+      "failed": 0,
+      "http_errors": {}
+    },
+    "Synarome": {
+      "downloaded": 118,
+      "failed": 0,
+      "http_errors": {}
+    },
+    "Givaudan": {
+      "downloaded": 52,
+      "failed": 105,
+      "http_errors": {
+        "200 challenge page": 105
+      }
+    }
+  },
+  "pubchem_collection": {
+    "requested": 200,
+    "results": {
+      "collected": 185,
+      "ambiguous": 3,
+      "HTTPError": 12
+    }
+  }
+}

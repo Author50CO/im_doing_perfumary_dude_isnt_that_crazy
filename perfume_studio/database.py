@@ -70,13 +70,24 @@ CREATE TABLE IF NOT EXISTS material_note_groups (
 );
 CREATE INDEX IF NOT EXISTS idx_material_note_groups_material ON material_note_groups(material_id);
 
+CREATE TABLE IF NOT EXISTS formula_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    parent_id INTEGER REFERENCES formula_folders(id) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_formula_folders_name ON formula_folders(COALESCE(parent_id,0),name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS formulas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     batch_g REAL NOT NULL DEFAULT 100,
     fragrance_load_pct REAL NOT NULL DEFAULT 20,
     ifra_category TEXT NOT NULL DEFAULT '4',
-    notes TEXT
+    notes TEXT,
+    folder_id INTEGER REFERENCES formula_folders(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS formula_files (
+    formula_id INTEGER PRIMARY KEY REFERENCES formulas(id) ON DELETE CASCADE,
+    relative_path TEXT NOT NULL UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS formula_items (
@@ -218,6 +229,9 @@ class Database:
             conn.execute('PRAGMA journal_mode = WAL')
             conn.execute('PRAGMA synchronous = NORMAL')
             conn.executescript(SCHEMA)
+            formula_columns={row['name'] for row in conn.execute('PRAGMA table_info(formulas)')}
+            if 'folder_id' not in formula_columns:
+                conn.execute('ALTER TABLE formulas ADD COLUMN folder_id INTEGER REFERENCES formula_folders(id) ON DELETE SET NULL')
             # Lightweight forward migrations for existing user databases.
             columns = {row['name'] for row in conn.execute('PRAGMA table_info(materials)').fetchall()}
             if 'purchase_price' not in columns:

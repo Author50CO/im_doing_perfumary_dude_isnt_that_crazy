@@ -241,7 +241,28 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
     if re.match(r'^\s*total\b', joined, re.I):
         return None
 
-    numeric=[]; nonnum=[]; cas=''
+    # A number followed by more name words belongs to the material label.
+    # e.g. Iso E Super 100, or Amber 23 Special, before the amount columns.
+    label_end=max((i for i,w in enumerate(words)
+                   if _number(w.text) is None and not CAS_RE.fullmatch(clean_token(w.text))), default=-1)
+    # Keep numeric product suffixes attached to the name when a clear column
+    # gap separates them from the remaining amount(s).
+    while label_end+2 < len(words):
+        previous=words[label_end]; candidate=words[label_end+1]; following=words[label_end+2]
+        near=candidate.left-(previous.left+previous.width)
+        gap=following.left-(candidate.left+candidate.width)
+        if (_number(candidate.text) is not None and '%' not in candidate.text
+                and near <= max(12,previous.height) and gap >= max(40,candidate.height*2)):
+            label_end+=1
+        else:
+            break
+    label_words=words[:label_end+1]
+    words=words[label_end+1:]
+    # A terminal percentage in the label is still handled below as stock dilution.
+    numeric=[]; nonnum=list(label_words); cas=''
+    for w in label_words:
+        if CAS_RE.fullmatch(clean_token(w.text)): cas=clean_token(w.text)
+
     for w in words:
         cm=CAS_RE.fullmatch(clean_token(w.text))
         if cm:
@@ -276,7 +297,7 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
             pct_abs=vals[-1]; weight=None
 
     first_num_x=numeric[0][0]
-    name_words=[w.text for w in nonnum if w.left < first_num_x] or [w.text for w in nonnum]
+    name_words=[w.text for w in nonnum if not CAS_RE.fullmatch(clean_token(w.text))]
     name=clean_ingredient(' '.join(name_words))
     if not re.search(r'[A-Za-z]',name) or len(name)<=1:return None
     if name.lower() in {'total','formula','ingredient','material','compound','grams','gram','parts'}:return None

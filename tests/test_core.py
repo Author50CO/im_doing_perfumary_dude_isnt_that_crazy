@@ -760,3 +760,45 @@ def test_prediluted_stock_cost_uses_active_raw_material_grams():
     assert round(plan.lines[0].active_weight_g,6)==1.0
     assert plan.lines[0].cost==100.00
     assert plan.material_cost_total==100.00
+
+
+def test_mixed_formula_rows_and_skipped_line_warning():
+    from perfume_studio.services.formula_io import parse_pasted_formula_text, parse_formula_txt_document
+    text='title - Mixed\n180 - Hedione\nIso E Super 820\nbroken ingredient\nnote - example'
+    for result in (parse_pasted_formula_text(text), parse_formula_txt_document(text)):
+        assert result.name=='Mixed'
+        assert [(r.name,r.raw_value) for r in result.rows]==[('Hedione',180),('Iso E Super',820)]
+        assert result.notes=='example'
+        assert len(result.warnings)==1 and 'Line 4' in result.warnings[0]
+
+
+def test_table_totals_are_not_materials():
+    from perfume_studio.services.gcms_importer import _rows_from_matrix
+    rows=_rows_from_matrix([['Material','Weight (g)'],['Hedione',5],['Subtotal',5],['Grand Total',5],['Total',5]],'test')
+    assert [(r.name,r.percent) for r in rows]==[('Hedione',5)]
+
+
+def test_simple_pdf_parser_defers_multi_column_tables():
+    from perfume_studio.services.formula_io import _parse_text_weight_formula
+    assert _parse_text_weight_formula('Material Weight (g) % Rel % Abs\nHedione 10 50 20\nAmbroxan 5 25 10\nVanillin 5 25 10','test','test') is None
+    assert _parse_text_weight_formula('Hedione 10 50\nAmbroxan 5 25\nVanillin 5 25','test','test') is None
+
+
+def test_ocr_numbers_inside_material_names_are_preserved():
+    from perfume_studio.services.legacy_gcms_ocr import OCRWord, parse_word_row
+    words=[OCRWord(t,x,10,w,20,95) for t,x,w in [('Amber',10,50),('23',65,20),('Special',90,60),('5',300,20)]]
+    row=parse_word_row(words)
+    assert row['name']=='Amber 23 Special'
+    assert row['weight']==5
+
+
+def test_ocr_numeric_product_suffix_before_amount_column():
+    from perfume_studio.services.legacy_gcms_ocr import OCRWord, parse_word_row
+    row=parse_word_row([OCRWord(t,x,10,w,20,95) for t,x,w in [('Galaxolide',10,90),('100',105,30),('5',300,20)]])
+    assert row['name']=='Galaxolide 100' and row['weight']==5
+
+
+def test_pdf_recipe_reports_unrecognized_lines():
+    from perfume_studio.services.formula_io import _parse_text_weight_formula
+    formula=_parse_text_weight_formula('Grams\nHedione 20\nbroken row\nAmbroxan 10\nVanillin 5','test','test')
+    assert formula.warnings==['Unrecognized recipe line: broken row']

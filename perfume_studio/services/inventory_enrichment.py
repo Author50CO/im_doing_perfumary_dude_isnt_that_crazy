@@ -244,3 +244,33 @@ def enrich_name_from_ifra(name: str, index: dict[str, list[dict]]):
     best['match_type'] = 'fuzzy'
     best['matched_candidate'] = needle
     return best
+
+
+def formula_match_key(name: str) -> str:
+    """Ignore common oil descriptors for approximate formula-to-stock matching only."""
+    words=normalize_material_name(name).split()
+    return ' '.join(w for w in words if w not in {'oil','essential','fcf'})
+
+
+def approximate_formula_candidates(name, materials):
+    """Accept a clear best name family; leave competing near matches unresolved."""
+    key=formula_match_key(name)
+    if not key:
+        return []
+    scored=[]
+    for material in materials:
+        other=formula_match_key(material['name'])
+        if not other:
+            continue
+        score=SequenceMatcher(None,key,other).ratio()
+        if score>=0.82:
+            scored.append((score,other,material))
+    if not scored:
+        return []
+    scored.sort(key=lambda x:x[0],reverse=True)
+    best=scored[0]
+    # Stocks of the same name may differ in dilution; different near names must
+    # have a clear score margin before we pick one automatically.
+    if any(other!=best[1] and best[0]-score<0.08 for score,other,_ in scored):
+        return []
+    return [material for score,other,material in scored if other==best[1]]

@@ -2,6 +2,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 import openpyxl
+from perfume_studio.services.unified_reference import ensure_regulatory_schema,rebuild_cas_links
 
 CATEGORIES = ['1','2','3','4','5A','5B','5C','5D','6','7A','7B','8','9','10A','10B','11A','11B','12']
 
@@ -36,6 +37,7 @@ def import_ifra_overview(db, xlsx_path: str | Path):
         v=row[idx]
         return default if v is None else v
 
+    with db.connect() as conn:ensure_regulatory_schema(conn)
     with db.connect() as conn:
         conn.execute('DELETE FROM ifra_limits')
         conn.execute('DELETE FROM ifra_standards')
@@ -59,6 +61,7 @@ def import_ifra_overview(db, xlsx_path: str | Path):
                 conn.execute('INSERT INTO ifra_limits(standard_id,category,max_pct,raw_value) VALUES(?,?,?,?)',
                              (std_id,cat,limit,'' if raw is None else str(raw)))
                 limits_count+=1
+        rebuild_cas_links(conn)
     wb.close()
     return {'standards':count,'limits':limits_count}
 
@@ -81,6 +84,7 @@ def import_ncs_annex(db, xlsx_path: str | Path):
         if idx is None or idx>=len(row): return default
         v=row[idx]; return default if v is None else v
 
+    with db.connect() as conn:ensure_regulatory_schema(conn)
     with db.connect() as conn:
         conn.execute('DELETE FROM ncs_contributions')
         count=0
@@ -97,5 +101,6 @@ def import_ncs_annex(db, xlsx_path: str | Path):
                 amendment,str(ncs_name),str(val(row,'NCS BOTANICAL NAME','')),str(val(row,'PRINCIPAL CAS NUMBER OF NCS','')),str(val(row,'OTHER CAS NUMBERS OF NCS','')),
                 str(val(row,'CONSTITUENT NAME (IFRA STANDARD)','')),str(constituent_cas),conc))
             if cur.rowcount: count+=1
+        rebuild_cas_links(conn)
     wb.close()
     return {'ncs_contributions':count}

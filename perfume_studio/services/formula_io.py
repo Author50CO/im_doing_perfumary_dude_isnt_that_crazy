@@ -7,14 +7,14 @@ Material concentration/predilution remains an Inventory property used only for w
 Inventory concentration later changes required stock weight without changing formula composition.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import csv
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-from perfume_studio.services.inventory_enrichment import parse_inventory_line, normalize_material_name
+from perfume_studio.services.inventory_enrichment import parse_inventory_line, normalize_material_name, approximate_formula_candidates
 from perfume_studio.services.transparency_lookup import resolve_local_identity
 from perfume_studio.services.legacy_formula_xml import read_formulas_from_xml
 from perfume_studio.services.gcms_importer import import_file as import_analysis_file
@@ -32,6 +32,7 @@ class ImportedFormulaRow:
     solvent: str = ''
     cas: str = ''
     source_is_active: bool = False
+    disabled: bool = False
 
 
 @dataclass
@@ -43,6 +44,7 @@ class ImportedFormula:
     batch_g: float = 100.0
     fragrance_load_pct: float = 20.0
     notes: str = ''
+    warnings: list[str] = field(default_factory=list)
 
 
 def normalize_values_to_1000(values: list[float]) -> list[float]:
@@ -91,11 +93,16 @@ def _parse_text_weight_formula(text: str, source: str, fallback_name: str) -> Im
     Inventory predilution, while the final number is the formula amount.
     """
     rows=[]
+    warnings=[]
     started=False
     for raw in (text or '').splitlines():
         line=re.sub(r'\s+',' ',raw).strip()
         if not line:
             continue
+        if re.search(r'%\s*(?:rel|abs)|\b(?:percentage|percent|cas)\b', line, re.I):
+            return None
+        if re.search(r'\d+(?:[.,]\d+)?\s+\d+(?:[.,]\d+)?\s*%?$', line):
+            return None
         if TOTAL_RE.match(line):
             if rows:
                 break
@@ -109,7 +116,8 @@ def _parse_text_weight_formula(text: str, source: str, fallback_name: str) -> Im
             continue
         m=re.search(r'(?<!\S)(\d+(?:[.,]\d+)?)\s*%?\s*$', line)
         if not m:
-            # Once a table has started, prose after several rows usually means table end/footer.
+            if started:
+                warnings.append(f'Unrecognized recipe line: {raw.strip()}')
             continue
         value_text=m.group(1)
         try:value=float(value_text.replace(',','.'))
@@ -136,7 +144,7 @@ def _parse_text_weight_formula(text: str, source: str, fallback_name: str) -> Im
     rows=[r for r in rows if not TITLE_RE.fullmatch(r.name)]
     if len(rows)<3:
         return None
-    return ImportedFormula(_extract_formula_name(text,fallback_name),rows,source=source,unit='weight')
+    return ImportedFormula(_extract_formula_name(text,fallback_name),rows,source=source,unit='weight',warnings=warnings)
 
 
 def import_pdf_formula(path: str | Path) -> list[ImportedFormula]:
@@ -146,12 +154,22 @@ def import_pdf_formula(path: str | Path) -> list[ImportedFormula]:
         from pypdf import PdfReader
         reader=PdfReader(path)
         for i,page in enumerate(reader.pages,1):
-            txt=page.extract_text() or ''
+            txt=page.extract_text(extraction_mode='layout') or ''
             if txt.strip():texts.append((i,txt))
     except Exception:
         texts=[]
     out=[]
     for pageno,txt in texts:
+        from perfume_studio.services.gcms_importer import _rows_from_matrix
+        matrix=[re.split(r'\s{2,}|\t+',line.strip()) for line in txt.splitlines() if line.strip()]
+        table=_rows_from_matrix(matrix,f'{path.name}:p{pageno}')
+        if table:
+            rows=[]
+            for row in table:
+                parsed=parse_inventory_line(row.name)
+                rows.append(ImportedFormulaRow(parsed.name,row.percent,parsed.predilution_pct,parsed.solvent,row.cas or parsed.cas))
+            out.append(ImportedFormula(_extract_formula_name(txt,path.stem),rows,source=path.name,unit='analysis'))
+            continue
         f=_parse_text_weight_formula(txt,f'{path.name}:p{pageno}',path.stem)
         if f:out.append(f)
     if out:
@@ -220,7 +238,7 @@ def import_tabular_formula(path: str | Path) -> list[ImportedFormula]:
                 except Exception:pass
             if val is None or val<=0:continue
             name=_clean_material_text(str(row[0]))
-            if not name or normalize_material_name(name) in {'name','material','ingredient','formula entry','total'}:continue
+            if not name or normalize_material_name(name) in {'name','material','ingredient','formula entry','total','subtotal','sub total','grand total'}:continue
             parsed=parse_inventory_line(name)
             generic.append(ImportedFormulaRow(parsed.name,val,parsed.predilution_pct,parsed.solvent,parsed.cas))
         if generic:return [ImportedFormula(p.stem,generic,source=p.name,unit='amount')]
@@ -275,34 +293,14 @@ def parse_formula_txt_document(text: str, fallback_name: str = 'Imported Formula
 
     Numeric values are ACTIVE parts and are normalized to 1000 on storage.
     """
-    title=(fallback_name or 'Imported Formula').strip() or 'Imported Formula'
-    note=''
-    rows=[]
-    saw_explicit=False
-    for raw in (text or '').splitlines():
-        line=raw.strip()
-        if not line:
-            continue
-        m=re.match(r'^title\s*-\s*(.*)$',line,re.I)
-        if m:
-            title=(m.group(1).strip() or title);saw_explicit=True;continue
-        m=re.match(r'^note\s*-\s*(.*)$',line,re.I)
-        if m:
-            note=m.group(1).strip();saw_explicit=True;continue
-        m=re.match(r'^([+-]?\d+(?:[.,]\d+)?)\s*-\s*(.+?)\s*$',line)
-        if m:
-            try:value=float(m.group(1).replace(',','.'))
-            except Exception:continue
-            material=_clean_material_text(m.group(2))
-            if value>0 and material:
-                parsed=parse_inventory_line(material)
-                cleaned=_clean_material_text(parsed.name)
-                if cleaned:
-                    rows.append(ImportedFormulaRow(cleaned,value,parsed.predilution_pct,parsed.solvent,parsed.cas,True))
-                    saw_explicit=True
-    if not rows or not saw_explicit:
+    if not re.search(r'^\s*(?:title\s*-|[+-]?\d+(?:[.,]\d+)?\s*-)',text or '',re.I|re.M):
         return None
-    return ImportedFormula(title,rows,source='txt',unit='active_parts',notes=note)
+    try:
+        result=parse_pasted_formula_text(text,fallback_name)
+    except ValueError:
+        return None
+    result.source='txt'
+    return result
 
 
 def import_formula_file(path: str | Path) -> list[ImportedFormula]:
@@ -355,6 +353,9 @@ def _find_material(db,name: str,pct: float,cas: str=''):
         material_cas=str(m['cas'] or '')
         same_cas=bool(lookup_cas and lookup_cas in material_cas)
         if same_name or same_cas:candidates.append(m)
+    exact=[m for m in candidates if normalize_material_name(m['name'])==norm]
+    if exact:candidates=exact
+    if not candidates:candidates=approximate_formula_candidates(name,db.list_materials())
     if not candidates:return None
     for m in candidates:
         if any(abs(x-pct)<0.001 for x in _material_predilution_options(m)):return m
@@ -384,34 +385,39 @@ def _unique_name(db,preferred: str) -> str:
 
 def parse_pasted_formula_text(text: str, name: str = 'Pasted Formula') -> ImportedFormula:
     """Parse pasted formula text in either ``parts - material`` or ``material parts`` form."""
-    direct=parse_formula_txt_document(text,name)
-    if direct:
-        # Paste-dialog name wins unless the pasted text explicitly provided a title.
-        if not re.search(r'^\s*title\s*-',text or '',re.I|re.M):
-            direct.name=(name or 'Pasted Formula').strip() or 'Pasted Formula'
-        return direct
-    rows=[];note=''
-    for raw in (text or '').splitlines():
-        line=re.sub(r'\s+',' ',raw.replace('\t',' ')).strip()
+    rows=[]; note=''; warnings=[]
+    title=(name or 'Pasted Formula').strip() or 'Pasted Formula'
+    for lineno, raw in enumerate((text or '').splitlines(), 1):
+        line=re.sub(r'\s+', ' ', raw).strip()
         if not line or TOTAL_RE.match(line):
             continue
-        nm=re.match(r'^note\s*-\s*(.*)$',line,re.I)
-        if nm:
-            note=nm.group(1).strip();continue
+        suppressed=bool(re.match(r'^suppressed\s*-\s*',line,re.I))
+        if suppressed:line=re.sub(r'^suppressed\s*-\s*','',line,flags=re.I)
+        meta=re.match(r'^(title|note)\s*-\s*(.*)$',line,re.I)
+        if meta:
+            if meta.group(1).lower()=='title': title=meta.group(2).strip() or title
+            else: note=meta.group(2).strip()
+            continue
         if re.fullmatch(r'(material|ingredient|formula entry)(?:\s+parts?|\s+weight)?',line,re.I):
             continue
-        m=NUM_RE.search(line)
-        if not m:
+        leading=re.match(r'^([+-]?\d+(?:[.,]\d+)?)\s*-\s*(.+)$',line)
+        trailing=NUM_RE.search(line) if not leading else None
+        if leading:
+            value=float(leading.group(1).replace(',','.')); material=leading.group(2)
+        elif trailing:
+            value=float(trailing.group(1).replace(',','.')); material=line[:trailing.start()]
+        else:
+            warnings.append(f'Line {lineno} was not imported: {raw.strip()}')
             continue
-        try:value=float(m.group(1).replace(',','.'))
-        except Exception:continue
-        if value<=0:continue
-        material=_clean_material_text(line[:m.start()].strip())
-        if not material:continue
-        parsed=parse_inventory_line(material);cleaned=_clean_material_text(parsed.name)
-        if cleaned:rows.append(ImportedFormulaRow(cleaned,value,parsed.predilution_pct,parsed.solvent,parsed.cas,True))
-    if not rows:raise ValueError('No formula rows detected. Paste “180 - Hedione” or one material and one numeric parts value per line.')
-    return ImportedFormula((name or 'Pasted Formula').strip() or 'Pasted Formula',rows,source='clipboard',unit='active_parts',notes=note)
+        parsed=parse_inventory_line(_clean_material_text(material))
+        cleaned=_clean_material_text(parsed.name)
+        if value<=0 or not cleaned:
+            warnings.append(f'Line {lineno} was not imported: {raw.strip()}')
+            continue
+        rows.append(ImportedFormulaRow(cleaned,value,parsed.predilution_pct,parsed.solvent,parsed.cas,True,suppressed))
+    if not rows:
+        raise ValueError('No formula rows detected. Use "180 - Hedione" or "Hedione 180" per line.')
+    return ImportedFormula(title,rows,source='clipboard',unit='active_parts',notes=note,warnings=warnings)
 
 
 def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_materials: bool=False,
@@ -447,7 +453,7 @@ def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_
             if mid is None:unmatched.append(row.name)
             selected_name=m['name'] if m else row.name
             selected_pred=_selected_predilution(m,row.predilution_pct) if m else None
-            pending.append((fid,mid,selected_name,row.name,0,selected_pred,parts,order))
+            pending.append((fid,mid,selected_name,row.name,int(row.disabled),selected_pred,parts,order))
         if pending:db.executemany('INSERT INTO formula_items(formula_id,material_id,material_name,original_material_name,disabled,selected_predilution_pct,parts,sort_order) VALUES(?,?,?,?,?,?,?,?)',pending)
     return {'formulas':len(created),'formula_ids':created,'created_materials':0,'unmatched':unmatched,'overwritten':overwritten}
 

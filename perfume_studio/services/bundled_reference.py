@@ -30,7 +30,8 @@ def _set_meta(db, key: str, value: str) -> None:
 
 def install_identity_reference(db, data_dir: Path | None = None) -> dict:
     data_dir = Path(data_dir or resource_data_dir())
-    ref_path = data_dir / 'fragrance_identity_reference.sqlite'
+    ref_path = data_dir / 'ingredient_catalogue.sqlite'
+    if not ref_path.exists():ref_path = data_dir / 'fragrance_identity_reference.sqlite'
     if not ref_path.exists():
         return {'installed': 0, 'available': 0, 'path': str(ref_path), 'error': 'reference database missing'}
 
@@ -78,6 +79,9 @@ def ensure_bundled_ifra51(db, data_dir: Path | None = None) -> dict:
     nncs = int(db.query('SELECT COUNT(*) n FROM ncs_contributions')[0]['n'])
 
     result = {'standards': nstd, 'ncs_contributions': nncs, 'imported': False}
+    if (nstd==0 or nncs==0) and (data_dir/'ingredient_catalogue.sqlite').exists():
+        loaded=load_bundled_ifra(db,data_dir,preserve_existing=True)
+        if loaded:return {**loaded,'imported':True}
     # Existing user DBs may already have the same official data. Do not destructively
     # re-import merely because an app_meta marker did not exist in older versions.
     if nstd == 0:
@@ -96,11 +100,33 @@ def ensure_bundled_ifra51(db, data_dir: Path | None = None) -> dict:
     return result
 
 
+def load_bundled_ifra(db,data_dir=None,preserve_existing=False):
+    """Load/reload IFRA from the single reference file; workbooks are build inputs."""
+    from perfume_studio.services.unified_reference import ensure_regulatory_schema,copy_regulatory_reference
+    path=Path(data_dir or resource_data_dir())/'ingredient_catalogue.sqlite'
+    if not path.exists():return None
+    reference=sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
+    try:
+        if not reference.execute("SELECT 1 FROM sqlite_master WHERE name='ifra_standards'").fetchone():return None
+        if not reference.execute('SELECT count(*) FROM ifra_standards').fetchone()[0]:return None
+        with db.connect() as conn:
+            ensure_regulatory_schema(conn)
+            if not preserve_existing:
+                for table in ['ifra_standard_cas','ncs_cas_links','ifra_limits','ifra_standards','ncs_contributions']:conn.execute(f'DELETE FROM {table}')
+            copy_regulatory_reference(conn,reference,preserve_existing=preserve_existing)
+        _set_meta(db,'ifra_bundle_version',IFRA_BUNDLE_VERSION)
+        return {'standards':int(db.query('SELECT count(*) n FROM ifra_standards')[0]['n']),
+                'ncs_contributions':int(db.query('SELECT count(*) n FROM ncs_contributions')[0]['n'])}
+    finally:reference.close()
+
+
 def ensure_bundled_reference_data(db, data_dir: Path | None = None) -> dict:
     data_dir = Path(data_dir or resource_data_dir())
+    from perfume_studio.services.ingredient_catalogue import install_catalogue
+    catalogue = install_catalogue(db, data_dir / 'ingredient_catalogue.sqlite')
     ifra = ensure_bundled_ifra51(db, data_dir)
     identity = install_identity_reference(db, data_dir)
-    return {'ifra': ifra, 'identity': identity}
+    return {'ifra': ifra, 'identity': identity, 'catalogue': catalogue}
 
 
 def enrich_existing_inventory_db(db) -> dict:
@@ -121,6 +147,12 @@ def enrich_existing_inventory_db(db) -> dict:
         name = material['name'] or ''
         saved = lookup_saved_alias(db, name)
         cas = saved['cas'] if saved else ''
+        if not cas:
+            from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity, search_catalogue
+            match = resolve_catalogue_identity(db, name)
+            cas = match['cas'] if match else ''
+            if not cas and any(r['score'] == 1 for r in search_catalogue(db, name)):
+                continue
         if not cas and index:
             match = enrich_name_from_ifra(name, index)
             cas = match['cas'] if match else ''

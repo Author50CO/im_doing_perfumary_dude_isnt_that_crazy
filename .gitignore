@@ -8,8 +8,10 @@ venv/
 # Build output
 build/
 dist/
+dist_*/
 release/
 *.spec
+*.lnk
 
 # User/private application data
 user_data/
@@ -25,3 +27,11 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Download caches, public-search session configuration, and incomplete SQLite builds
+tmp/
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+.build_user_data_backup*/
+.portable_zip_stage/

@@ -17,12 +17,14 @@ import json
 import math
 import re
 import time
+from contextvars import ContextVar
 from urllib.parse import quote
 
 from perfume_studio.services.inventory_enrichment import normalize_material_name, material_name_candidates
 from perfume_studio.services.ifra_engine import split_cas
 
 CAS_RE = re.compile(r"\b\d{2,7}-\d{2}-\d\b")
+LOOKUP_DEADLINE=ContextVar('identity_lookup_deadline',default=None)
 
 # Generic product/form words. Removing these for one of the search variants is not an identity
 # claim; it simply lets "Heliotrope Base" search the chemical-word stem "heliotrope".
@@ -155,7 +157,11 @@ def _local_candidates(db, name: str) -> list[dict]:
     needles = _query_variants(name)
     if not needles:
         return []
-    out: list[dict] = []
+    from perfume_studio.services.ingredient_catalogue import search_catalogue
+    # A blend/dilution's listed CAS can identify a constituent or solvent. It is
+    # searchable in the catalogue but is not a chemical-identity suggestion.
+    out: list[dict] = [r for r in search_catalogue(db, name)
+                       if r['cas'] and r['kind'] not in {'blend','dilution','unknown'}]
 
     for row in db.query('SELECT alias, principal_name, cas, source, confidence, notes FROM material_aliases WHERE TRIM(cas)<>\'\''):
         _add_candidate(out, needles, row['alias'], row['principal_name'] or row['alias'], row['cas'],
@@ -214,6 +220,11 @@ def _save_pubchem_cache(db, normalized_query: str, rows: list[dict]):
 
 
 def _pubchem_http_get(url: str, timeout: float = 5.0):
+    deadline=LOOKUP_DEADLINE.get()
+    if deadline is not None:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:return None
+        timeout=min(timeout,remaining)
     try:
         import requests
     except Exception:
@@ -301,6 +312,7 @@ def search_resolution_candidates_by_cas(db, cas: str, limit: int = 12, allow_onl
     cas = (cas or '').strip()
     if not CAS_RE.fullmatch(cas):
         return []
+    from perfume_studio.services.ingredient_catalogue import search_catalogue
     out: list[dict] = []
 
     def add(display_name, principal_name, source, notes=''):
@@ -350,6 +362,7 @@ def search_resolution_candidates_by_cas(db, cas: str, limit: int = 12, allow_onl
         if _cas_matches(row['cas'], cas):
             add(row['name'], row['name'], 'Existing Inventory')
 
+    out.extend(search_catalogue(db, cas=cas, limit=limit))
     dedup = []
     seen = set()
     for item in out:
@@ -409,6 +422,8 @@ def _pubchem_candidates(db, name: str, limit: int = 50) -> list[dict]:
     )
     rows: list[dict] = []
     for score, term in scored_names[:max(limit, 4)]:
+        deadline=LOOKUP_DEADLINE.get()
+        if deadline is not None and time.monotonic()>=deadline:break
         # Autocomplete is allowed to return many nearby dictionary words. Only keep terms with a
         # meaningful lexical relationship to the user's query; low-score suffix coincidences must
         # never be used merely to fill the dropdown. Exact-name PubChem hits above bypass this gate.
@@ -482,7 +497,9 @@ def get_resolution_candidates(db, name: str, limit: int = 50, allow_online: bool
     # candidates. The user never has to open/search PubChem manually; results are cached.
     strong_local = [r for r in results if r.get('score', 0) >= 0.88]
     if allow_online and (not results or (results[0]['score'] < 0.92 and len(strong_local) < 2)):
-        results.extend(_pubchem_candidates(db, name, limit=max(20, limit)))
+        token=LOOKUP_DEADLINE.set(time.monotonic()+10)
+        try:results.extend(_pubchem_candidates(db, name, limit=max(20, limit)))
+        finally:LOOKUP_DEADLINE.reset(token)
 
     results.sort(key=lambda x: (-x['score'], -x.get('confidence', 0), normalize_material_name(x['display_name'])))
     dedup: list[dict] = []
@@ -500,6 +517,27 @@ def get_resolution_candidates(db, name: str, limit: int = 50, allow_online: bool
 
 def high_confidence_local_candidate(db, name: str) -> dict | None:
     """Safe automatic resolution: only very strong local matches with a clear margin."""
+    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity, search_catalogue
+    catalogue_match = resolve_catalogue_identity(db, name)
+    if catalogue_match:
+        return catalogue_match
+    # Preserve conflicts and product distinctions instead of falling through to fuzzy
+    # scoring that can accidentally pick a single source's incompatible CAS claim.
+    if any(r['score'] == 1 for r in search_catalogue(db, name)):
+        return None
+    # A unique commercial-name prefix (Orbitone -> Orbitone T) can be used at
+    # 85% when all supported single-CAS candidates agree. A broader IFRA CAS
+    # family is compatible only if it contains that identifier.
+    prefix_rows=search_catalogue(db,name,limit=100)
+    from perfume_studio.services.ingredient_catalogue import cas_numbers,normalize_alias
+    usable=[r for r in prefix_rows if r['kind']=='chemical' and len(cas_numbers(r['cas']))==1 and r['score']>=0.85]
+    ids={r['cas'] for r in usable}
+    if len(ids)==1 and len(normalize_alias(name))>=5:
+        selected=next(iter(ids))
+        conflicts=[r for r in prefix_rows if r['cas'] and selected not in cas_numbers(r['cas'])]
+        if not conflicts:
+            result=dict(usable[0]);result['match_type']='unique commercial-name prefix'
+            return result
     rows = _local_candidates(db, name)
     if not rows:
         return None

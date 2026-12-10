@@ -1,123 +1,72 @@
-$ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
-
-$AppName = "PerfumeStudio"
-$Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-$PortableDir = Join-Path $PSScriptRoot "dist\$AppName"
-$OldUserData = Join-Path $PortableDir "user_data"
-$BackupUserData = Join-Path $PSScriptRoot ".build_user_data_backup"
-$ReleaseDir = Join-Path $PSScriptRoot "release"
-$StageRoot = Join-Path $PSScriptRoot ".portable_zip_stage"
-$StageApp = Join-Path $StageRoot $AppName
-$ZipPath = Join-Path $ReleaseDir "${AppName}_Portable.zip"
-
-Write-Host ""
-Write-Host "=== PerfumeStudio Portable Builder ==="
-Write-Host ""
-
-# Keep the local dist copy's user data safe while rebuilding. The distributable ZIP
-# intentionally receives an EMPTY user_data directory so private inventory/formulas
-# are never accidentally shipped inside a release.
-if (Test-Path $BackupUserData) { Remove-Item $BackupUserData -Recurse -Force }
-if (Test-Path $OldUserData) {
-    Write-Host "Backing up existing dist user_data..."
-    Copy-Item $OldUserData $BackupUserData -Recurse -Force
+﻿param([switch]$SkipDependencyInstall, [string]$DistDirectory = 'dist')
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$ProjectRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+function Resolve-WorkspacePath([string]$Target) {
+    $Resolved = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Target)) { $Target } else { Join-Path $ProjectRoot $Target }))
+    if (!$Resolved.StartsWith($ProjectRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "Build target is outside the project: $Resolved" }
+    return $Resolved
 }
-
-if (!(Test-Path $Python)) {
-    Write-Host "Creating Python virtual environment..."
-    py -3 -m venv .venv
-    if ($LASTEXITCODE -ne 0) { throw "Failed to create Python virtual environment." }
+function Remove-BuildPath([string]$Target) {
+    $Resolved = Resolve-WorkspacePath $Target
+    if (Test-Path -LiteralPath $Resolved) { Remove-Item -LiteralPath $Resolved -Recurse -Force }
 }
-
-Write-Host "Installing/updating build dependencies..."
-& $Python -m pip install --upgrade pip
-if ($LASTEXITCODE -ne 0) { throw "Failed to update pip." }
-& $Python -m pip install -r requirements.txt
-if ($LASTEXITCODE -ne 0) { throw "Failed to install requirements." }
-
-# Best-effort OCR setup before packaging. If Tesseract can be found/installed here,
-# its Windows files are copied into the portable package below.
-Write-Host "Checking Tesseract OCR..."
-& $Python -c "from perfume_studio.services.legacy_gcms_ocr import configure_tesseract,_try_install_tesseract_windows; print('Tesseract ready' if (configure_tesseract() or _try_install_tesseract_windows()) else 'Tesseract not found; portable build will continue without bundled OCR binary.')"
-
-if (Test-Path build) { Remove-Item build -Recurse -Force }
-if (Test-Path dist) { Remove-Item dist -Recurse -Force }
-if (Test-Path "$AppName.spec") { Remove-Item "$AppName.spec" -Force }
-
-$PyInstallerArgs = @(
-    "--noconfirm", "--clean", "--windowed", "--onedir",
-    "--name", $AppName,
-    "--collect-all", "PySide6",
-    "--add-data", "data;data"
-)
-
-if (Test-Path "Tesseract-OCR\tesseract.exe") {
-    $PyInstallerArgs += @("--add-data", "Tesseract-OCR;Tesseract-OCR")
-} elseif (Test-Path "Tesseract\tesseract.exe") {
-    $PyInstallerArgs += @("--add-data", "Tesseract;Tesseract-OCR")
-} elseif (Test-Path "tesseract\tesseract.exe") {
-    $PyInstallerArgs += @("--add-data", "tesseract;Tesseract-OCR")
+$Python = Resolve-WorkspacePath '.venv\Scripts\python.exe'
+$PortableDir = Resolve-WorkspacePath (Join-Path $DistDirectory 'PerfumeStudio')
+$OldUserData = Resolve-WorkspacePath (Join-Path $DistDirectory 'PerfumeStudio\user_data')
+$Backup = Resolve-WorkspacePath ('.build_user_data_backup_' + [guid]::NewGuid().ToString('N'))
+$StageRoot = Resolve-WorkspacePath '.portable_zip_stage'
+$StageApp = Resolve-WorkspacePath '.portable_zip_stage\PerfumeStudio'
+$ReleaseDir = Resolve-WorkspacePath 'release'
+$ZipPath = Resolve-WorkspacePath 'release\PerfumeStudio_Portable.zip'
+$Succeeded = $false
+if (Test-Path -LiteralPath $OldUserData) { Copy-Item -LiteralPath $OldUserData -Destination $Backup -Recurse -Force }
+try {
+    if (!(Test-Path -LiteralPath $Python)) {
+        & py -3 -m venv .venv
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the virtual environment.' }
+    }
+    if (!$SkipDependencyInstall) {
+        & $Python -m pip install -r requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+    }
+    foreach ($Target in @('build',$DistDirectory,'PerfumeStudio.spec','.portable_zip_stage')) { Remove-BuildPath $Target }
+    $Arguments = @('--noconfirm','--clean','--distpath',$DistDirectory,'--windowed','--onedir','--name','PerfumeStudio',
+        '--add-data','data\ingredient_catalogue.sqlite;data',
+        '--add-data','data\ingredient_catalogue_report.json;data',
+        '--add-data','perfume_studio\ui\assets;perfume_studio/ui/assets','app.py')
+    Write-Host 'Building the Windows application...'
+    & $Python -m PyInstaller @Arguments
+    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
+    $ExePath = Join-Path $PortableDir 'PerfumeStudio.exe'
+    if (!(Test-Path -LiteralPath $ExePath)) { throw 'The executable was not created.' }
+    $TesseractSources = @((Join-Path $ProjectRoot 'Tesseract-OCR'),(Join-Path $ProjectRoot 'Tesseract'),(Join-Path $ProjectRoot 'tesseract'))
+    if ($env:ProgramFiles) { $TesseractSources += Join-Path $env:ProgramFiles 'Tesseract-OCR' }
+    if (${env:ProgramFiles(x86)}) { $TesseractSources += Join-Path ${env:ProgramFiles(x86)} 'Tesseract-OCR' }
+    $Tesseract = $TesseractSources | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'tesseract.exe') } | Select-Object -First 1
+    if ($Tesseract) { Copy-Item -LiteralPath $Tesseract -Destination (Join-Path $PortableDir 'Tesseract-OCR') -Recurse -Force }
+    else { Write-Host 'No local Tesseract binary found; OCR requires Tesseract on the target PC.' }
+    if (Test-Path -LiteralPath $Backup) { Copy-Item -LiteralPath $Backup -Destination $OldUserData -Recurse -Force }
+    else { New-Item -ItemType Directory -Path $OldUserData -Force | Out-Null }
+    New-Item -ItemType Directory -Path $StageApp -Force | Out-Null
+    Get-ChildItem -LiteralPath $PortableDir -Force | Where-Object Name -ne 'user_data' | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $StageApp -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path (Join-Path $StageApp 'user_data') -Force | Out-Null
+    New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
+    Remove-BuildPath $ZipPath
+    Write-Host 'Creating the portable ZIP...'
+    Compress-Archive -LiteralPath $StageApp -DestinationPath $ZipPath -CompressionLevel Optimal
+    $Succeeded = $true
+    Write-Host "Executable: $ExePath"
+    Write-Host "Portable ZIP: $ZipPath"
 }
-$PyInstallerArgs += "app.py"
-
-Write-Host "Building Windows portable application..."
-& $Python -m PyInstaller @PyInstallerArgs
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed." }
-
-$ExePath = Join-Path $PortableDir "$AppName.exe"
-if (!(Test-Path $ExePath)) {
-    throw "Build finished but $AppName.exe was not created: $ExePath"
+finally {
+    if ((Test-Path -LiteralPath $Backup) -and !(Test-Path -LiteralPath $OldUserData)) {
+        New-Item -ItemType Directory -Path $PortableDir -Force | Out-Null
+        Copy-Item -LiteralPath $Backup -Destination $OldUserData -Recurse -Force
+        Write-Host "Restored local user_data. Recovery copy: $Backup"
+    }
+    if ($Succeeded) { Remove-BuildPath $Backup }
+    Remove-BuildPath $StageRoot
 }
-
-# If Tesseract is installed on the build PC but was not supplied as a project folder,
-# copy the installed distribution beside the EXE so OCR works on another PC too.
-$TesseractSources = @(
-    (Join-Path $PSScriptRoot "Tesseract-OCR"),
-    (Join-Path $PSScriptRoot "Tesseract"),
-    (Join-Path $PSScriptRoot "tesseract"),
-    (Join-Path $env:ProgramFiles "Tesseract-OCR")
-)
-if (${env:ProgramFiles(x86)}) {
-    $TesseractSources += (Join-Path ${env:ProgramFiles(x86)} "Tesseract-OCR")
-}
-$TesseractSource = $TesseractSources | Where-Object { $_ -and (Test-Path (Join-Path $_ "tesseract.exe")) } | Select-Object -First 1
-if ($TesseractSource) {
-    $TesseractTarget = Join-Path $PortableDir "Tesseract-OCR"
-    if (Test-Path $TesseractTarget) { Remove-Item $TesseractTarget -Recurse -Force }
-    Write-Host "Bundling Tesseract OCR from: $TesseractSource"
-    Copy-Item $TesseractSource $TesseractTarget -Recurse -Force
-} else {
-    Write-Warning "Tesseract OCR binary was not found. PDF/image OCR in the generated ZIP will require Tesseract on the target PC."
-}
-
-# Restore the user's local dist data after the clean rebuild.
-if (Test-Path $BackupUserData) {
-    Write-Host "Restoring local dist user_data..."
-    Copy-Item $BackupUserData $OldUserData -Recurse -Force
-    Remove-Item $BackupUserData -Recurse -Force
-} elseif (!(Test-Path $OldUserData)) {
-    New-Item -ItemType Directory -Path $OldUserData | Out-Null
-}
-
-# Build a clean distributable ZIP. Do NOT include the local user's database/formulas.
-if (Test-Path $StageRoot) { Remove-Item $StageRoot -Recurse -Force }
-New-Item -ItemType Directory -Path $StageApp -Force | Out-Null
-Get-ChildItem $PortableDir -Force | Where-Object { $_.Name -ne 'user_data' } | ForEach-Object {
-    Copy-Item $_.FullName $StageApp -Recurse -Force
-}
-New-Item -ItemType Directory -Path (Join-Path $StageApp "user_data") -Force | Out-Null
-
-if (!(Test-Path $ReleaseDir)) { New-Item -ItemType Directory -Path $ReleaseDir | Out-Null }
-if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
-Write-Host "Creating portable ZIP..."
-Compress-Archive -Path $StageApp -DestinationPath $ZipPath -CompressionLevel Optimal
-Remove-Item $StageRoot -Recurse -Force
-
-Write-Host ""
-Write-Host "========================================"
-Write-Host " BUILD COMPLETE"
-Write-Host "========================================"
-Write-Host "Executable: $ExePath"
-Write-Host "Portable ZIP: $ZipPath"
-Write-Host ""

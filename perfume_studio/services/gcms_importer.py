@@ -91,7 +91,7 @@ def _rows_from_matrix(matrix: list[list], source: str):
         if max_idx >= len(row):
             continue
         name = str(row[name_idx] or '').strip()
-        if not name:
+        if not name or re.match(r'^(?:grand\s+total|sub\s*total|total)\b', name, re.I):
             continue
         rel=_float_cell(row[rel_idx]) if rel_idx is not None else None
         abs_=_float_cell(row[abs_idx]) if abs_idx is not None else None

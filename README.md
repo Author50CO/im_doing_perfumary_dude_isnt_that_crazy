@@ -1,5 +1,84 @@
 # Perfume Studio MVP 0.9.10 (By Chatternino gipitty)
 
+## Formula library and manufacturing workflow
+
+- The formula selector is a cascading folder menu. Right-click formulas to copy,
+  rename, move, export or remove them. New formulas, folders, file imports and pasted
+  recipes are available inside the menu rather than a row of Formulator buttons.
+- Each formula is mirrored to its own TXT under `user_data`, in the corresponding
+  real folder. Renames and moves update the managed file. Local TXT preserves
+  suppressed rows (`suppressed - <parts> - <stock name>`); exported TXT contains the
+  active formula normalized to 1000 parts. Linked ingredients use Inventory names.
+- Parts display as whole numbers above 1, or one decimal below 1. Trace values display
+  as `<0.1`. Hover for exact parts; saved recipes retain precision and sum to 1000.
+- Enter in the last populated row adds an ingredient row. Right-click the table to
+  add, remove, suppress or unsuppress rows. Suppressed rows stay grey and retain their
+  stock/override settings while being excluded from weighing, compliance and fees.
+- Settings controls the low-weight highlight threshold (0 turns it off), solvent
+  price, and optional bottling fees. Pipette price is charged once per active
+  ingredient row; bottle price is charged once per batch. No currency is prescribed.
+- The portable builder packages only the unified reference SQLite and its report,
+  preserves local `dist` user data, and creates the release ZIP with empty user data.
+  Tesseract is bundled only when already present on the build machine.
+
+## Offline ingredient catalogue
+
+`data/ingredient_catalogue.sqlite` is the single offline reference, containing ingredient
+identities, synonyms, sources, all bundled IFRA category limits, and natural contributions.
+Its main `ingredients` view has four columns in order: **CAS | IFRA | NAMES | Source**,
+with one row per validated CAS and Category 4 rules alongside the collected names.
+The app's **Ingredient DB** tab browses and searches this view; double-click a row to
+read all names, conditions and source URLs. Products without CAS remain available in
+the `unresolved_products` view and source-product tables.
+
+The same file supplies the app's identity resolver and IFRA engine at startup. It
+includes the original 211-row alias seed, so runtime startup needs no second reference
+database or XLSX files. Legacy seed/workbook files remain as rebuild inputs and fallbacks.
+Existing user-imported IFRA datasets and confirmed aliases are preserved during upgrades.
+The regulatory tables retain all categories, raw values, standard types, notes and
+amendments; the main view displays Category 4. Missing standards are never labeled unrestricted.
+
+Coverage and collection failures are recorded in `data/ingredient_catalogue_report.json`.
+Product counts include records without CAS evidence; they are not counts of confirmed
+chemical identities. Givaudan, dsm-firmenich, Symrise, Synarome, Fraterworks,
+Perfumer's Apprentice, PerfumersWorld, targeted PubChem results, and the existing IFRA
+51 workbooks contribute records. Direct IFRA Transparency, IFF, and The Good Scents
+Company downloads were unavailable in this collection; the report records those gaps.
+The regulatory calculation dataset remains the bundled IFRA amendment 51.
+
+Exact aliases with one unambiguous, validated identity can populate CAS. Conflicting
+source claims, blends, unknown products, diluted stocks, and multiple-CAS listings
+remain review candidates. Products sharing a CAS are kept separate. User-confirmed
+aliases and Inventory are preserved across reference upgrades.
+
+PerfumersWorld synonym extraction stops before supplier, constituent, use, reference,
+and similar-material sections. Colon-separated and line-break-separated names are
+handled separately so company names and odor labels do not become ingredient aliases.
+
+Read-only catalogue search:
+
+```powershell
+.\.venv\Scripts\python.exe tools/query_ingredient_catalogue.py Hedione
+.\.venv\Scripts\python.exe tools/query_ingredient_catalogue.py --cas 24851-98-7
+.\.venv\Scripts\python.exe tools/query_ingredient_catalogue.py Hedione --products
+```
+
+Catalogue maintenance dependencies are separate from application dependencies:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r tools/requirements-catalogue.txt
+.\.venv\Scripts\python.exe tools/build_ingredient_catalogue.py
+```
+
+To consolidate an existing catalogue with the bundled workbooks without downloading
+or parsing the supplier catalogues again, run `tools/consolidate_ingredient_database.py`.
+
+The builder uses cached source downloads under ignored `tmp/catalogue`, builds in a
+staging database, checks SQLite integrity and foreign keys, then replaces the bundle.
+Collection scripts under `tools/` retain the public source URLs and parsing workflow.
+PubChem collection only queries CAS identifiers already present in the fragrance index.
+Raw downloads and public-search session configuration are never packaged in `data`.
+
 ## What changed in 0.9.10
 - Formulator `Override %` is directly editable. A manual value is saved per formula row and changes the manufacturing weight without changing active Parts / 1000. Blank keeps automatic behavior.
 - Automatic 100% overrides no longer require a separate neat-price Inventory row. Cost is calculated from the actual grams weighed using the selected Inventory material's existing price/g.
