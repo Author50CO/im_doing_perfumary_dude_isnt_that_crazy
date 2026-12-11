@@ -135,7 +135,7 @@ def enrich_existing_inventory_db(db) -> dict:
     Existing CAS values are never changed. This makes upgrades from v0.4 immediately
     useful without requiring the user to click a resolver button or re-paste materials.
     """
-    from perfume_studio.services.transparency_lookup import lookup_saved_alias
+    from perfume_studio.services.transparency_lookup import resolve_local_identity
     from perfume_studio.services.inventory_enrichment import build_ifra_name_index, enrich_name_from_ifra
 
     rows = db.query("SELECT id,name FROM materials WHERE cas IS NULL OR TRIM(cas)='' ORDER BY id")
@@ -145,14 +145,14 @@ def enrich_existing_inventory_db(db) -> dict:
     updates = []
     for material in rows:
         name = material['name'] or ''
-        saved = lookup_saved_alias(db, name)
-        cas = saved['cas'] if saved else ''
-        if not cas:
-            from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity, search_catalogue
-            match = resolve_catalogue_identity(db, name)
-            cas = match['cas'] if match else ''
-            if not cas and any(r['score'] == 1 for r in search_catalogue(db, name)):
-                continue
+        match = resolve_local_identity(db,name)
+        if not match:
+            from perfume_studio.services.resolution_candidates import high_confidence_local_candidate
+            match=high_confidence_local_candidate(db,name)
+        cas = match['cas'] if match else ''
+        from perfume_studio.services.ingredient_catalogue import catalogue_identity_conflict
+        if not cas and catalogue_identity_conflict(db,name):
+            continue
         if not cas and index:
             match = enrich_name_from_ifra(name, index)
             cas = match['cas'] if match else ''

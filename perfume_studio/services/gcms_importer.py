@@ -10,7 +10,7 @@ PERCENT_REL_HEADERS = {'%rel','% rel','rel %','relative %','relative percent','r
 PERCENT_ABS_HEADERS = {'%abs','% abs','abs %','absolute %','absolute percent','absolute percentage'}
 NAME_HEADERS = {'formula entry','compound','compound name','material','material name','name','analyte','component','ingredient','formula'}
 CAS_HEADERS = {'cas','cas no','cas no.','cas number','cas #'}
-WEIGHT_HEADERS = {'weight','weight g','weight (g)','g','amount','amount g'}
+WEIGHT_HEADERS = {'weight','weight g','weight (g)','g','amount','amount g','parts'}
 CAS_RE = re.compile(r'\b\d{2,7}-\d{2}-\d\b')
 PCT_RE = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)\s*%')
 

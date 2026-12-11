@@ -21,7 +21,7 @@ from perfume_studio.services.inventory_enrichment import (
     material_name_candidates, approximate_formula_candidates
 )
 from perfume_studio.services.transparency_lookup import (
-    save_material_alias, lookup_saved_alias, resolve_local_identity
+    resolve_local_identity
 )
 from perfume_studio.services.bundled_reference import ensure_bundled_ifra51, resource_data_dir,load_bundled_ifra
 from perfume_studio.services.transparency_lookup import unresolved_identity_reason
@@ -262,7 +262,6 @@ class MaterialDetailsDialog(QDialog):
             self.db.execute("""UPDATE materials SET name=?,cas=?,material_type=?,concentration_pct=?,predilutions=?,solvent=?,density=?,supplier=?,purchase_price=?,unit_cost_per_g=?,stock_g=?,notes=? WHERE id=?""",
                             (name,self.cas.text().strip(),mtype,preds[0],pred_text,self.solvent.text().strip(),self.density.value() or None,self.supplier.text().strip(),price if price>0 else None,unit,gram,self.notes.toPlainText().strip(),self.material_id))
             position=self._save_group_assignment();self.refresh_ifra();save_reference_snapshot(self.db,self.material_id,self._ifra,self._pubchem,position,self._odor_notes_original,self._comptox)
-            if self.cas.text().strip():save_material_alias(self.db,name,self.cas.text().strip(),name,'User inventory details')
             self.accept()
         except Exception as e:QMessageBox.critical(self,'Save failed',str(e))
 
@@ -852,7 +851,7 @@ class InventoryTab(QWidget):
                 return
             if col == self.COL_NAME:
                 cas_item = self.table.item(row, self.COL_CAS)
-                if cas_item and cas_item.data(Qt.UserRole) in ('auto-ifra', 'auto-inventory', 'auto-resolved', 'auto-alias', 'auto-local'):
+                if cas_item and cas_item.data(Qt.UserRole) in ('auto-ifra', 'auto-inventory', 'auto-resolved', 'auto-alias', 'auto-local', 'auto-reference'):
                     self._updating = True
                     try:
                         cas_item.setText(''); cas_item.setToolTip(''); cas_item.setData(Qt.UserRole, None)
@@ -951,34 +950,38 @@ class InventoryTab(QWidget):
 
         High-confidence local matches are retried first. Remaining names are normalized and
         fuzzily searched across local IFRA/identity data; PubChem name services are an automatic
-        fallback and are cached. No candidate is applied without the user's explicit choice.
+        fallback and are cached. User edits and past choices are never identity evidence.
         """
         selected = self._selected_rows()
         if selected:
             rows = [r for r in selected if self.table.item(r, self.COL_NAME)
                     and self.table.item(r, self.COL_NAME).text().strip()
-                    and not self.table.item(r, self.COL_CAS).text().strip()]
+                    ]
         else:
             rows = [r for r in range(self.table.rowCount()) if self.table.item(r, self.COL_NAME)
                     and self.table.item(r, self.COL_NAME).text().strip()
-                    and not self.table.item(r, self.COL_CAS).text().strip()]
+                    and (not self.table.item(r, self.COL_CAS).text().strip() or self.table.item(r, self.COL_NAME).font().italic())]
         if not rows:
-            QMessageBox.information(self, 'Resolve Enrich Error', 'No unresolved CAS cells in the selected rows.')
+            QMessageBox.information(self, 'Resolve Enrich Error', 'Select a material to recheck its CAS against the reference database.')
             return
 
         # First retry all safe automatic resolvers. The dialog is only for genuinely
         # ambiguous/not-quite-matching rows.
-        auto_count = self.enrich_rows(rows, quiet=True)
+        auto_count = self.enrich_rows(rows, quiet=True, recheck=True)
+        if auto_count:
+            self._dirty=True
+            self.schedule_autosave()
         unresolved = []
         for r in rows:
             name_item = self.table.item(r, self.COL_NAME)
             cas_item = self.table.item(r, self.COL_CAS)
-            if name_item and name_item.text().strip() and not (cas_item and cas_item.text().strip()):
+            if name_item and name_item.text().strip() and r not in self._last_resolved_rows:
                 unresolved.append({'table_row': r, 'name': name_item.text().strip()})
 
         if not unresolved:
             if auto_count:
                 self._dirty = True
+                self.schedule_autosave()
             self.update_status(f'resolved {auto_count} CAS automatically')
             return
 
@@ -1004,17 +1007,6 @@ class InventoryTab(QWidget):
                 cas_item.setToolTip(tooltip)
                 cas_item.setData(Qt.UserRole, None)
 
-                # Teach the user's local alias DB. This makes a future row named exactly
-                # the same way resolve immediately without reopening this dialog.
-                save_material_alias(
-                    self.db,
-                    row_info['name'],
-                    candidate['cas'],
-                    principal_name=candidate['principal_name'],
-                    source='User resolved from local candidates: ' + candidate['source'],
-                    confidence=1.0,
-                    notes=candidate.get('notes', ''),
-                )
                 self._style_cas(r)
                 applied += 1
         finally:
@@ -1032,23 +1024,14 @@ class InventoryTab(QWidget):
         count = self.enrich_rows(rows, quiet=False)
         if count:
             self._dirty = True
+            self.schedule_autosave()
         self.update_status(f'enriched {count} CAS')
 
-    def enrich_rows(self, rows, quiet=True):
+    def enrich_rows(self, rows, quiet=True, recheck=False):
+        self._last_resolved_rows=set()
         nstd = self.db.query('SELECT COUNT(*) n FROM ifra_standards')[0]['n']
         nncs = self.db.query('SELECT COUNT(*) n FROM ncs_contributions')[0]['n']
         index = build_ifra_name_index(self.db) if (nstd or nncs) else {}
-
-        # First build a conservative name -> CAS map from the inventory itself.
-        # This makes predilutions inherit the CAS from an already-known neat row.
-        inventory_index = {}
-        for rr in range(self.table.rowCount()):
-            name = self.table.item(rr, self.COL_NAME).text().strip() if self.table.item(rr, self.COL_NAME) else ''
-            cas = self.table.item(rr, self.COL_CAS).text().strip() if self.table.item(rr, self.COL_CAS) else ''
-            if not name or not cas:
-                continue
-            for candidate in material_name_candidates(name):
-                inventory_index.setdefault(candidate, set()).add(cas)
 
         count = 0
         self.table.blockSignals(True)
@@ -1058,23 +1041,9 @@ class InventoryTab(QWidget):
                     continue
                 name_item = self.table.item(r, self.COL_NAME)
                 cas_item = self.table.item(r, self.COL_CAS)
-                if not name_item or not name_item.text().strip() or (cas_item and cas_item.text().strip()):
+                if not name_item or not name_item.text().strip() or (not recheck and cas_item and cas_item.text().strip()):
                     continue
                 match = None
-                saved = lookup_saved_alias(self.db, name_item.text())
-                if saved:
-                    match = {
-                        'cas': saved['cas'], 'source': f"Saved alias ({saved['source']})", 'match_type': 'saved',
-                        'canonical': saved['principal_name'] or name_item.text(), 'score': 1.0,
-                    }
-                for candidate in material_name_candidates(name_item.text()) if not match else []:
-                    cases = inventory_index.get(candidate, set())
-                    if len(cases) == 1:
-                        match = {
-                            'cas': next(iter(cases)), 'source': 'Inventory', 'match_type': 'exact',
-                            'canonical': name_item.text(), 'score': 1.0,
-                        }
-                        break
                 if not match:
                     local_candidate=high_confidence_local_candidate(self.db,name_item.text())
                     if local_candidate:
@@ -1082,10 +1051,11 @@ class InventoryTab(QWidget):
                                'match_type':'high-confidence local','canonical':local_candidate['principal_name'],
                                'score':local_candidate['score']}
                 if not match and index:
-                    match = enrich_name_from_ifra(name_item.text(), index)
+                    from perfume_studio.services.ingredient_catalogue import catalogue_identity_conflict
+                    if not catalogue_identity_conflict(self.db,name_item.text()):match = enrich_name_from_ifra(name_item.text(), index)
                 if not match:continue
                 cas_item.setText(match['cas'])
-                cas_item.setData(Qt.UserRole, 'auto-inventory' if match['source'] == 'Inventory' else ('auto-alias' if match['match_type'] == 'saved' else 'auto-ifra'))
+                cas_item.setData(Qt.UserRole, 'auto-reference')
                 cas_item.setToolTip(
                     f"{match['source']} • {match['match_type']} match • {match['canonical']} • score {match['score']:.3f}"
                 )
@@ -1093,6 +1063,7 @@ class InventoryTab(QWidget):
                     self.table.item(r, self.COL_TYPE).setText('natural')
                 self._style_cas(r)
                 count += 1
+                self._last_resolved_rows.add(r)
         finally:
             self.table.blockSignals(False)
         return count
@@ -1119,7 +1090,6 @@ class InventoryTab(QWidget):
         old_signals=self.table.blockSignals(True)
         errors = []
         saved = 0
-        learned_aliases = []
         try:
             with self.db.connect() as conn:
                 for r in range(self.table.rowCount()):
@@ -1160,7 +1130,6 @@ class InventoryTab(QWidget):
                              price if price_text.strip() else None, unit, 'USD', gram, notes))
                             if id_item:id_item.setText(str(cur.lastrowid))
                         saved += 1
-                        if cas:learned_aliases.append((name, cas))
                     except Exception as e:
                         errors.append(f'Row {r + 1} ({name or "blank"}): {e}')
                 if errors:
@@ -1171,14 +1140,6 @@ class InventoryTab(QWidget):
             if not silent: QMessageBox.critical(self, 'Save failed', str(e))
             return False
         finally:self.table.blockSignals(old_signals)
-
-        for alias_name, alias_cas in learned_aliases:
-            try:
-                existing = lookup_saved_alias(self.db, alias_name)
-                if not existing or existing['cas'] != alias_cas:
-                    save_material_alias(self.db, alias_name, alias_cas, alias_name, 'User inventory')
-            except Exception:
-                logging.exception('Saving inventory alias failed for %s', alias_name)
 
         self._dirty = False
         if self.changed_callback:self.notify_timer.start()
@@ -1378,16 +1339,9 @@ class FormulatorTab(QWidget):
         if not self._loading and self.formula.currentData():self.autosave_timer.start()
 
     def _material_candidates(self,name):
-        norm=normalize_material_name(name)
-        if not norm:return []
-        identity=resolve_local_identity(self.db,name);lookup_cas=(identity['cas'] if identity else '') or ''
-        out=[]
-        for m in self._material_rows:
-            same_name=normalize_material_name(m['name'])==norm
-            same_cas=bool(lookup_cas and lookup_cas in str(m['cas'] or ''))
-            if same_name or same_cas:out.append(m)
-        exact=[m for m in out if normalize_material_name(m['name'])==norm]
-        return exact or out or approximate_formula_candidates(name,self._material_rows)
+        from perfume_studio.services.formula_io import match_imported_material
+        match=match_imported_material(self.db,name,materials=self._material_rows)
+        return [match.material] if match.material is not None else []
 
     def _best_material_for_typed_name(self,name):
         candidates=self._material_candidates(name)
@@ -1799,8 +1753,23 @@ class FormulatorTab(QWidget):
             'Formula files (*.xml *.pdf *.csv *.tsv *.txt *.xlsx *.xlsm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All files (*.*)')
         if not path:return
         try:
-            formulas=import_formula_file(path)
+            from perfume_studio.services.ocr_review import IMAGE_EXTENSIONS
+            from perfume_studio.ui.ocr_import import OCRImportDialog
+            if Path(path).suffix.lower() in IMAGE_EXTENSIONS:
+                review=OCRImportDialog(path,self)
+                if review.exec()!=QDialog.Accepted:return
+                formulas=[review.formula]
+            else:
+                formulas=import_formula_file(path)
+                if Path(path).suffix.lower()=='.pdf':
+                    reviewed=[]
+                    for formula in formulas:
+                        review=OCRImportDialog(path,self,draft=formula,raw_text='Embedded text / table extraction; check the source PDF.')
+                        if review.exec()!=QDialog.Accepted:return
+                        reviewed.append(review.formula)
+                    formulas=reviewed
             if not formulas:raise ValueError('No usable formula rows were detected.')
+            if not self._match_imported_materials(formulas):return
             backed=set()
             for f in formulas:
                 title=(f.name or 'Imported Formula').strip() or 'Imported Formula'
@@ -1825,6 +1794,7 @@ class FormulatorTab(QWidget):
         if dlg.exec()!=QDialog.Accepted:return
         try:
             imported=parse_pasted_formula_text(dlg.text.toPlainText(),dlg.name.text())
+            if not self._match_imported_materials([imported]):return
             self._backup_existing_title(imported.name)
             result=store_imported_formulas(self.db,[imported],create_missing_materials=False,overwrite_existing=True);ids=result.get('formula_ids') or []
             for fid in ids:
@@ -1838,6 +1808,12 @@ class FormulatorTab(QWidget):
             if imported.warnings: msg+='\n\nImport warnings:\n'+'\n'.join(imported.warnings)
             QMessageBox.information(self,'Formula pasted',msg)
         except Exception as e:QMessageBox.critical(self,'Paste Formula failed',str(e))
+
+    def _match_imported_materials(self,formulas):
+        from perfume_studio.services.formula_io import prepare_import_matches
+        from perfume_studio.ui.import_matching import ImportMaterialMatchDialog
+        pending=prepare_import_matches(self.db,formulas)
+        return not pending or ImportMaterialMatchDialog(self.db,pending,self).exec()==QDialog.Accepted
 
     def export_formula(self):
         fid=self.formula.currentData()

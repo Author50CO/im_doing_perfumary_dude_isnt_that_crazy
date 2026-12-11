@@ -175,7 +175,7 @@ def test_algorithmic_resolver_surfaces_close_new_identity_without_query_hardcode
     # material-specific query answer map.
     db.execute("""INSERT INTO material_aliases(alias,normalized_alias,principal_name,cas,source,confidence,notes)
                   VALUES(?,?,?,?,?,?,?)""",
-               ('Heliotropin','heliotropin','Heliotropin','120-57-0','test identity',1.0,''))
+               ('Heliotropin','heliotropin','Heliotropin','120-57-0','Bundled: test identity',1.0,''))
     rows=get_resolution_candidates(db,'Heliotrope Base',limit=4,allow_online=False)
     assert rows
     assert rows[0]['principal_name']=='Heliotropin'

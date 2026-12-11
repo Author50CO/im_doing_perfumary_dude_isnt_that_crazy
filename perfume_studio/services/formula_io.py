@@ -10,11 +10,13 @@ Inventory concentration later changes required stock weight without changing for
 from dataclasses import dataclass, field
 from pathlib import Path
 import csv
+import io
+import math
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-from perfume_studio.services.inventory_enrichment import parse_inventory_line, normalize_material_name, approximate_formula_candidates
+from perfume_studio.services.inventory_enrichment import parse_inventory_line, normalize_material_name, approximate_formula_candidates,material_name_candidates
 from perfume_studio.services.transparency_lookup import resolve_local_identity
 from perfume_studio.services.legacy_formula_xml import read_formulas_from_xml
 from perfume_studio.services.gcms_importer import import_file as import_analysis_file
@@ -33,6 +35,8 @@ class ImportedFormulaRow:
     cas: str = ''
     source_is_active: bool = False
     disabled: bool = False
+    matched_material_id: int | None = None
+    match_method: str = ''
 
 
 @dataclass
@@ -270,14 +274,16 @@ def import_xml_formula(path: str | Path) -> list[ImportedFormula]:
             for node in rows_node.findall('row'):
                 material=(node.findtext('material') or '').strip()
                 if not material: continue
+                parsed=parse_inventory_line(material)
                 try: part=float((node.findtext('part') or '0').replace(',','.'))
                 except Exception: part=0.0
                 if part <= 0: continue
                 raw_dil=(node.findtext('manual_dilution') or node.findtext('parsed_dilution') or '').strip()
-                try:pct=float(raw_dil.replace('%','').replace(',','.')) if raw_dil else 100.0
+                try:pct=float(raw_dil.replace('%','').replace(',','.')) if raw_dil else parsed.predilution_pct
                 except Exception:pct=100.0
                 if not (0 < pct <= 100): pct=100.0
-                rows.append(ImportedFormulaRow(material,part,pct,'','',True))
+                cas=(node.findtext('cas') or node.findtext('cas_number') or parsed.cas).strip()
+                rows.append(ImportedFormulaRow(parsed.name,part,pct,parsed.solvent,cas,True))
         out.append(ImportedFormula(name,rows,source=path.name,unit='active_parts',batch_g=batch,fragrance_load_pct=load,notes=notes))
     return out
 
@@ -310,6 +316,9 @@ def import_formula_file(path: str | Path) -> list[ImportedFormula]:
     if ext in {'.png','.jpg','.jpeg','.bmp','.tif','.tiff','.webp'}:return import_image_formula(p)
     if ext=='.txt':
         text=p.read_text(encoding='utf-8-sig',errors='replace')
+        if text.splitlines() and text.splitlines()[0].split('\t')==['Ingredient','Amount','Stock %','CAS']:
+            from perfume_studio.services.ocr_review import parse_review_txt
+            return [parse_review_txt(text,ImportedFormula(p.stem,[],source=p.name,unit='analysis'))]
         direct=parse_formula_txt_document(text,p.stem)
         if direct:return [direct]
         return import_tabular_formula(p)
@@ -342,28 +351,58 @@ def _selected_predilution(material, preferred: float | None) -> float:
     if exact is not None:return exact
     return min(opts,key=lambda x:abs(x-p))
 
-def _find_material(db,name: str,pct: float,cas: str=''):
-    """Resolve an imported identity to an existing Inventory stock row without creating one."""
-    norm=normalize_material_name(name)
-    identity=resolve_local_identity(db,name)
-    lookup_cas=(cas or (identity['cas'] if identity else '') or '').strip()
-    candidates=[]
-    for m in db.list_materials():
-        same_name=normalize_material_name(m['name'])==norm
-        material_cas=str(m['cas'] or '')
-        same_cas=bool(lookup_cas and lookup_cas in material_cas)
-        if same_name or same_cas:candidates.append(m)
-    exact=[m for m in candidates if normalize_material_name(m['name'])==norm]
+@dataclass
+class MaterialMatch:
+    material: object | None
+    candidates: list
+    cas: str
+    method: str
+    reason: str = ''
+
+
+def match_imported_material(db,name,pct=100,cas='',materials=None):
+    """CAS tokens first, normalized/approximate names second, ambiguity last."""
+    from perfume_studio.services.ingredient_catalogue import cas_numbers
+    from perfume_studio.services.resolution_candidates import high_confidence_local_candidate
+    parsed=parse_inventory_line(name);name=parsed.name or name
+    cases=cas_numbers(cas or parsed.cas)
+    if not cases:
+        identity=high_confidence_local_candidate(db,name)
+        if identity:cases=cas_numbers(identity['cas'])
+    lookup='; '.join(cases);stocks=list(materials if materials is not None else db.list_materials())
+    candidates=[stock for stock in stocks if set(cases).intersection(cas_numbers(stock['cas'] or ''))] if cases else []
+    method='CAS'
+    if not candidates:
+        method='name'
+        needles=set(material_name_candidates(name))
+        candidates=[stock for stock in stocks if needles.intersection(material_name_candidates(stock['name']))]
+    if not candidates:
+        method='approximate name';candidates=approximate_formula_candidates(name,stocks)
+    if not candidates:return MaterialMatch(None,[],lookup,'manual','No clear CAS or name match in Inventory.')
+    exact=[stock for stock in candidates if normalize_material_name(stock['name'])==normalize_material_name(name)]
     if exact:candidates=exact
-    if not candidates:candidates=approximate_formula_candidates(name,db.list_materials())
-    if not candidates:return None
-    for m in candidates:
-        if any(abs(x-pct)<0.001 for x in _material_predilution_options(m)):return m
-    if len(candidates)==1:return candidates[0]
-    def key(m):
-        opts=_material_predilution_options(m);closest=min(abs(x-pct) for x in opts);mx=max(opts)
-        return (closest, 0 if any(x>=99.999 for x in opts) else 1, -mx)
-    return sorted(candidates,key=key)[0]
+    distances=[min(abs(option-pct) for option in _material_predilution_options(stock)) for stock in candidates]
+    best=min(distances);preferred=[stock for stock,distance in zip(candidates,distances) if abs(distance-best)<1e-9]
+    if len(preferred)!=1:return MaterialMatch(None,preferred,lookup,'manual','Several Inventory stocks match; choose the intended stock.')
+    return MaterialMatch(preferred[0],candidates,lookup,method)
+
+
+def _find_material(db,name: str,pct: float,cas: str=''):
+    return match_imported_material(db,name,pct,cas).material
+
+
+def prepare_import_matches(db,formulas):
+    stocks=db.list_materials();pending=[]
+    for formula in formulas:
+        for row in formula.rows:
+            if not row.name or row.raw_value<=0:continue
+            if row.matched_material_id is not None or row.match_method=='manual unmatched':continue
+            match=match_imported_material(db,row.name,row.predilution_pct,row.cas,stocks)
+            if not row.cas:row.cas=match.cas
+            row.match_method=match.method
+            if match.material is not None:row.matched_material_id=int(match.material['id'])
+            else:pending.append((formula,row,match))
+    return pending
 
 def _create_material(db,row: ImportedFormulaRow) -> int:
     identity=resolve_local_identity(db,row.name)
@@ -387,6 +426,27 @@ def parse_pasted_formula_text(text: str, name: str = 'Pasted Formula') -> Import
     """Parse pasted formula text in either ``parts - material`` or ``material parts`` form."""
     rows=[]; note=''; warnings=[]
     title=(name or 'Pasted Formula').strip() or 'Pasted Formula'
+    # Spreadsheet pastes may put CAS before or after the amount column.
+    if '\t' in text:
+        matrix=list(csv.reader(io.StringIO(text),delimiter='\t'))
+        headers=[normalize_material_name(value) for value in matrix[0]] if matrix else []
+        name_col=next((i for i,value in enumerate(headers) if value in {'ingredient','material','name','formula entry'}),None)
+        amount_col=next((i for i,value in enumerate(headers) if value in {'parts','amount','weight','weight g','grams','g','percent','percentage'}),None)
+        cas_col=next((i for i,value in enumerate(headers) if value in {'cas','cas number','cas no'}),None)
+        stock_col=next((i for i,value in enumerate(headers) if value in {'stock','stock percent','dilution','concentration'}),None)
+        if name_col is not None and amount_col is not None:
+            for lineno,values in enumerate(matrix[1:],2):
+                if not any(value.strip() for value in values):continue
+                try:
+                    parsed=parse_inventory_line(values[name_col]);value=float(values[amount_col].strip().rstrip('%').replace(',','.'))
+                    stock=float(values[stock_col].strip().rstrip('%').replace(',','.')) if stock_col is not None else parsed.predilution_pct
+                    cas=values[cas_col].strip() if cas_col is not None else parsed.cas
+                    if not parsed.name or not math.isfinite(value) or value<=0 or not math.isfinite(stock) or not 0<stock<=100:raise ValueError()
+                except (ValueError,IndexError):
+                    warnings.append(f'Line {lineno} was not imported: '+' | '.join(values));continue
+                rows.append(ImportedFormulaRow(parsed.name,value,stock,parsed.solvent,cas,headers[amount_col] not in {'weight','weight g','grams','g'}))
+            if not rows:raise ValueError('No usable formula rows were found in the pasted table.')
+            return ImportedFormula(title,rows,source='clipboard',unit='table',warnings=warnings)
     for lineno, raw in enumerate((text or '').splitlines(), 1):
         line=re.sub(r'\s+', ' ', raw).strip()
         if not line or TOTAL_RE.match(line):
@@ -449,7 +509,12 @@ def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_
                             formula.fragrance_load_pct if 0<formula.fragrance_load_pct<=100 else 20.0,'4',formula.notes or ''))
         created.append(fid);pending=[]
         for order,(row,parts) in enumerate(zip(valid,normalized)):
-            m=_find_material(db,row.name,row.predilution_pct,row.cas);mid=m['id'] if m else None
+            if row.match_method=='manual unmatched':m=None
+            elif row.matched_material_id is not None:
+                m=db.material_by_id(row.matched_material_id)
+                if m is None:raise ValueError(f'Inventory stock for {row.name} no longer exists; match it again.')
+            else:m=_find_material(db,row.name,row.predilution_pct,row.cas)
+            mid=m['id'] if m else None
             if mid is None:unmatched.append(row.name)
             selected_name=m['name'] if m else row.name
             selected_pred=_selected_predilution(m,row.predilution_pct) if m else None

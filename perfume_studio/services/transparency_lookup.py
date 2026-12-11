@@ -9,7 +9,7 @@ def search_transparency_cache(db, query: str, limit: int = 100) -> list[dict]:
         return []
     tokens = [t for t in q.split() if len(t) > 1]
     results = []
-    for row in db.query('SELECT alias, principal_name, cas, source, confidence, notes FROM material_aliases'):
+    for row in db.query("SELECT alias, principal_name, cas, source, confidence, notes FROM material_aliases WHERE source LIKE 'Bundled:%'"):
         norm = normalize_material_name(row['alias']); principal_norm = normalize_material_name(row['principal_name'])
         if q == norm or q == principal_norm: score = 1000
         elif q in norm or q in principal_norm: score = 800
@@ -64,13 +64,24 @@ def lookup_saved_alias(db, name: str):
 
 
 def resolve_local_identity(db, name: str):
-    row=lookup_saved_alias(db,name)
+    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity,catalogue_identity_conflict
+    match=resolve_catalogue_identity(db,name)
+    if match:return match
+    if catalogue_identity_conflict(db,name):return None
+    row=lookup_reference_alias(db,name)
     if row:
         return {'cas':row['cas'],'principal_name':row['principal_name'] or row['alias'],
                 'source':row['source'],'confidence':float(row['confidence'] or 1.0),
                 'notes':row['notes'] or '','match_type':'alias'}
-    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity
-    return resolve_catalogue_identity(db, name)
+    return None
+
+
+def lookup_reference_alias(db,name):
+    """Only shipped reference aliases are identity evidence; user history is not."""
+    for candidate in material_name_candidates(name):
+        rows=db.query("SELECT * FROM material_aliases WHERE normalized_alias=? AND source LIKE 'Bundled:%' LIMIT 1",(candidate,))
+        if rows:return rows[0]
+    return None
 
 
 def unresolved_identity_reason(name: str) -> str:

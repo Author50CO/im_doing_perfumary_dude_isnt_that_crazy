@@ -2,8 +2,18 @@
 
 ## Formula library and manufacturing workflow
 
-- The formula selector is a cascading folder menu. Right-click formulas to copy,
-  rename, move, export or remove them. New formulas, folders, file imports and pasted
+Formula imports and pasted recipes match ingredients by **CAS first**: use a CAS
+in the input, or resolve the name against the reference database, then match exact
+CAS tokens in Inventory. If there is no stock CAS match, normalized/approximate
+name matching is tried. Unmatched or ambiguous rows open a searchable manual stock
+picker before any recipe or backup is written. You can explicitly keep a row
+unmatched, or cancel the import. Manual choices apply to that import only.
+
+- The formula selector is a cascading folder menu. Drag formulas and folders into
+  another folder, onto a parent-folder target, or onto the formula bar to move to
+  the library root. After a move, open menus update their rows in place without
+  closing or reopening. Right-click formulas to copy, rename, export or remove them.
+  New formulas, folders, file imports and pasted
   recipes are available inside the menu rather than a row of Formulator buttons.
 - Each formula is mirrored to its own TXT under `user_data`, in the corresponding
   real folder. Renames and moves update the managed file. Local TXT preserves
@@ -151,7 +161,7 @@ Raw downloads and public-search session configuration are never packaged in `dat
 - Added `Paste Formula`, with a large text field for pasted two-column formulas. Values are normalized to 1000 active parts and unmatched materials remain formula-only/red.
 - Manufacturing calculations refuse to invent weights for missing Inventory materials; current strength and solvent addition stay unresolved until every formula material has an Inventory match.
 - Existing too-diluted behavior is retained: largest diluted materials are overridden to 100% first, and affected rows are red.
-- Formula-to-Inventory matching can also reuse learned alias/CAS mappings, not only exact visible names.
+- Formula-to-Inventory matching uses reference synonyms/CAS identities and stock-name matching. User-learned aliases are ignored.
 
 ## Formulator semantics
 
@@ -180,14 +190,14 @@ Python/PySide6 desktop perfumery tool focused on **Formulator + Inventory + GCMS
 
 - Fixed the `Muscenone` resolver without adding a query-specific `if name == ...` rule. The bundled identity corpus now contains the independently sourced identities `(R,Z)-5-Muscenone` (CAS 464207-51-0) and `MUSCENONE DELTA` (CAS 63314-79-4). Generic fuzzy ranking therefore surfaces both when the inventory query is `Muscenone`.
 - The resolver no longer falls back to noisy PubChem autocomplete when two strong local candidates already explain the query.
-- Added a final **Search by CAS number** section to `Resolve Enrich Error`. It searches exact CAS tokens across learned aliases, bundled identities, IFRA 51 Standards, IFRA NCS, cached Transparency rows, and existing Inventory. If no local identity exists, PubChem is queried automatically for the CAS.
-- A CAS-search result can be attached to any unresolved inventory row, after which the normal Apply action saves the choice as a learned local alias.
+- **Input CAS manually** validates the identifier against the local reference; unknown CAS values remain on that stock row in italics.
+- A chosen database candidate applies only to the edited stock row; it is not learned as a new alias.
 
 ## What changed in 0.8.0
 
 - **Resolver is algorithmic instead of query-hardcoded.** `Resolve Enrich Error` normalizes the inventory name, removes generic product words, ranks all local identities with token/edit similarity, and uses PubChem autocomplete/synonyms automatically only when local data is insufficient. PubChem results are cached.
 - PubChem is used primarily for **name discovery**. When a discovered name maps strongly to local IFRA/reference identity data, that local CAS is preferred. PubChem CAS synonyms are only a user-confirmed fallback.
-- There is no material-specific `Muscenone -> [fixed options]` / `Cedarwood -> [fixed options]` resolver table. New names go through the same candidate algorithm. User-confirmed choices are still learned as aliases.
+- There is no material-specific `Muscenone -> [fixed options]` / `Cedarwood -> [fixed options]` resolver table. New names go through the same candidate algorithm. User-confirmed choices are never learned as identity evidence.
 - **Inventory auto-saves** after edits/paste/row insertion/resolution; no Save Changes button is required.
 - **Formulator and GCMS import are unified.** There is no separate GCMS tab. `Formulator > Import Formula` accepts XML, PDF, CSV/TSV/TXT, XLSX/XLSM and common image formats and creates formula records directly.
 - Formula storage has one invariant: every non-empty formula is stored as **parts per thousand (sum = 1000)**. Imports and XML exports are normalized to 1000. Inventory concentration/predilution remains a property of the referenced Inventory row and is not baked into formula parts.
@@ -199,7 +209,7 @@ Python/PySide6 desktop perfumery tool focused on **Formulator + Inventory + GCMS
 ## What changed in 0.7.0
 
 - **Resolve Enrich Error is now an actual ambiguity resolver.** Remaining unresolved Inventory rows are shown in a dialog with an offline dropdown of up to four plausible identities.
-- A chosen identity fills the CAS cell and is saved as a user alias, so that exact inventory name resolves automatically in the future.
+- A chosen reference identity fills only that stock row. Future resolution queries the reference again.
 - **Muscenone** now offers user-confirmed choices including `(R,Z)-5-Muscenone` (CAS 464207-51-0) and `MUSCENONE® DELTA` (CAS 63314-79-4).
 - Generic naturals can expose botanical/source choices instead of inventing one CAS. Bundled examples include Cedarwood (Virginia/Texas/Atlas) and Fir Needle (Silver/Siberian/Balsam).
 - Candidate resolution now uses local data first and an automatic cached PubChem fallback when local identity data is insufficient; the user never has to search PubChem manually.
@@ -228,15 +238,15 @@ Visible columns are:
 - Predilution is parsed from names such as `Evernyl 10%` or `Phenyl acetaldehyde 20%`.
 - Same-name rows at different predilutions are supported.
 - Editing/committing a Name automatically attempts local CAS enrichment.
-- Adding a predilution can inherit CAS from an already-known row of the same material.
-- `Resolve Enrich Error` is a batch candidate resolver for selected unresolved rows, or all unresolved rows if nothing is selected. It ranks local candidates and can query/cache PubChem automatically; it never opens a manual web search.
-- If you manually enter a CAS for a material that the bundled reference cannot identify safely, that Name → CAS mapping is learned locally and reused next time.
+- Adding a predilution resolves its CAS from reference data rather than copying another stock row.
+- `Resolve CAS enrichment` rechecks selected stock rows against reference data, even when CAS is filled. With no selection it checks blank or unknown CAS rows. It ranks reference candidates and can query/cache PubChem automatically. Stock edits and past user choices never become matching evidence.
+- Manual CAS values are retained on the edited material only. Neither stock edits nor resolver choices teach name-to-CAS aliases.
 
 ## How CAS identity resolution works
 
 The runtime resolver uses this order:
 
-1. user-confirmed/local learned aliases and existing Inventory identities;
+1. bundled supplier/reference catalogue and shipped identity aliases (historical user aliases and stock CAS values are ignored);
 2. all bundled reference + official IFRA 51/NCS names, ranked by generic normalization/token/edit similarity;
 3. if local matches are weak, automatic PubChem autocomplete for canonical/synonym name discovery;
 4. discovered PubChem names are matched back to local IFRA/reference identities when possible;
@@ -287,6 +297,16 @@ The app is fixed to **IFRA Category 4** for this workflow, so category selectors
 - manual inventory mapping before creating a formula
 
 OCR is adapted from the older PerfumeCalculator's Tesseract word-position workflow. It looks for a bundled `Tesseract`/`tesseract` folder first, then a system Tesseract install. If you still have the old calculator's Tesseract folder, place it next to `app.py` before running/building.
+
+Image and screenshot imports use **OCR → normalized TXT → preview → import**.
+OCR runs in the background. The review window shows the source image, raw OCR,
+editable tab-separated TXT (`Ingredient`, `Amount`, `Stock %`, `CAS`), and the
+resulting 1000 active parts. Amounts retain their extracted scale until import;
+stock percentages remain separate from amounts. Correct the text, then click
+**Import**. Cancel leaves recipes, backups and the database untouched. Low-confidence,
+unparsed and potentially merged lines are flagged for review. PDF imports also
+require preview approval. **Save normalized TXT** exports an intermediate file
+that can be reimported later while preserving the stock percentages.
 
 ## Run on Windows
 

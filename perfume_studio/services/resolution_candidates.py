@@ -3,12 +3,12 @@ from __future__ import annotations
 """General material-identity candidate resolver.
 
 Nothing in this module contains material-specific answers.  Candidate generation is based on:
-  1) names already known locally (user aliases, bundled aliases, IFRA Standards/NCS, cached Transparency rows)
+  1) names already known locally (bundled reference aliases, IFRA Standards/NCS, cached Transparency rows)
   2) generic normalization/token/fuzzy scoring
   3) PubChem autocomplete + synonyms as an automatic fallback, cached locally
 
 PubChem is never treated as an automatic authority.  Online hits are suggestions that the user
-chooses in Resolve Enrich Error.  Once chosen, the normal material_aliases table remembers it.
+chooses in Resolve Enrich Error.  Choices apply only to the edited stock row and are never learned as identity evidence.
 """
 
 from dataclasses import dataclass
@@ -160,13 +160,13 @@ def _local_candidates(db, name: str) -> list[dict]:
     from perfume_studio.services.ingredient_catalogue import search_catalogue
     # A blend/dilution's listed CAS can identify a constituent or solvent. It is
     # searchable in the catalogue but is not a chemical-identity suggestion.
-    out: list[dict] = [r for r in search_catalogue(db, name)
+    out: list[dict] = [r for r in search_catalogue(db, name,include_prefix=True)
                        if r['cas'] and r['kind'] not in {'blend','dilution','unknown'}]
 
-    for row in db.query('SELECT alias, principal_name, cas, source, confidence, notes FROM material_aliases WHERE TRIM(cas)<>\'\''):
+    for row in db.query('SELECT alias, principal_name, cas, source, confidence, notes FROM material_aliases WHERE source LIKE \'Bundled:%\' AND TRIM(cas)<>\'\''):
         _add_candidate(out, needles, row['alias'], row['principal_name'] or row['alias'], row['cas'],
                        row['source'], row['notes'] or '', row['confidence'] or 1.0,
-                       0.03 if str(row['source']).startswith('User') else 0.0)
+                       0.0)
 
     for row in db.query('SELECT name, cas_numbers, synonyms FROM ifra_standards WHERE TRIM(COALESCE(cas_numbers,\'\'))<>\'\''):
         cases = split_cas(row['cas_numbers'])
@@ -205,6 +205,9 @@ def _cached_pubchem(db, normalized_query: str) -> list[dict] | None:
         return None
     try:
         data = json.loads(rows[0]['payload_json'])
+        # Old cached name-discovery rows could embed a locally learned alias.
+        # Requery instead of laundering that old user mapping through PubChem.
+        if isinstance(data,list) and any(re.search(r'\b(?:user|inventory|saved alias)\b',str(row.get('source','')),re.I) for row in data):return None
         return data if isinstance(data, list) else []
     except Exception:
         return []
@@ -329,7 +332,7 @@ def search_resolution_candidates_by_cas(db, cas: str, limit: int = 12, allow_onl
             'match_type': 'exact CAS candidate',
         })
 
-    for row in db.query("SELECT alias, principal_name, cas, source, notes FROM material_aliases WHERE TRIM(cas)<>''"):
+    for row in db.query("SELECT alias, principal_name, cas, source, notes FROM material_aliases WHERE source LIKE 'Bundled:%' AND TRIM(cas)<>''"):
         if _cas_matches(row['cas'], cas):
             add(row['alias'], row['principal_name'] or row['alias'], row['source'], row['notes'] or '')
 
@@ -356,11 +359,6 @@ def search_resolution_candidates_by_cas(db, cas: str, limit: int = 12, allow_onl
     for row in db.query('SELECT principal_name, cas, ncs_category FROM transparency_materials'):
         if _cas_matches(row['cas'], cas):
             add(row['principal_name'], row['principal_name'], 'IFRA Transparency local cache', row['ncs_category'] or '')
-
-    # Existing inventory rows are useful when the user already entered this CAS elsewhere.
-    for row in db.query("SELECT name, cas FROM materials WHERE TRIM(COALESCE(cas,''))<>''"):
-        if _cas_matches(row['cas'], cas):
-            add(row['name'], row['name'], 'Existing Inventory')
 
     out.extend(search_catalogue(db, cas=cas, limit=limit))
     dedup = []
@@ -517,18 +515,18 @@ def get_resolution_candidates(db, name: str, limit: int = 50, allow_online: bool
 
 def high_confidence_local_candidate(db, name: str) -> dict | None:
     """Safe automatic resolution: only very strong local matches with a clear margin."""
-    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity, search_catalogue
+    from perfume_studio.services.ingredient_catalogue import resolve_catalogue_identity, search_catalogue,catalogue_identity_conflict
     catalogue_match = resolve_catalogue_identity(db, name)
     if catalogue_match:
         return catalogue_match
     # Preserve conflicts and product distinctions instead of falling through to fuzzy
     # scoring that can accidentally pick a single source's incompatible CAS claim.
-    if any(r['score'] == 1 for r in search_catalogue(db, name)):
+    if catalogue_identity_conflict(db,name):
         return None
     # A unique commercial-name prefix (Orbitone -> Orbitone T) can be used at
     # 85% when all supported single-CAS candidates agree. A broader IFRA CAS
     # family is compatible only if it contains that identifier.
-    prefix_rows=search_catalogue(db,name,limit=100)
+    prefix_rows=search_catalogue(db,name,limit=100,include_prefix=True)
     from perfume_studio.services.ingredient_catalogue import cas_numbers,normalize_alias
     usable=[r for r in prefix_rows if r['kind']=='chemical' and len(cas_numbers(r['cas']))==1 and r['score']>=0.85]
     ids={r['cas'] for r in usable}

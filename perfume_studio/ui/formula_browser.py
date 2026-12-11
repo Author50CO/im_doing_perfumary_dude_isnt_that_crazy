@@ -1,49 +1,34 @@
 """Cascading bookmark-style formula selector with right-click library actions."""
-import json
-from PySide6.QtCore import Signal,Qt,QMimeData,QPoint,QTimer
+from PySide6.QtCore import Signal,Qt,QTimer,QPoint,QEvent
 from PySide6.QtWidgets import QToolButton,QMenu,QStyle,QSizePolicy,QStylePainter,QStyleOptionToolButton,QApplication
-from PySide6.QtGui import QPalette,QDrag,QPolygon,QPen
+from PySide6.QtGui import QPalette,QPolygon,QPen
 from perfume_studio.services.formula_library import folder_parts
 
 
 class LibraryMenu(QMenu):
     def __init__(self,browser,folder_id=None,parent=None):
         super().__init__(parent);self.browser=browser;self.folder_id=folder_id
-        self.setAcceptDrops(True);self._press=None;self._drag_item=None
+        self.setMouseTracking(True)
 
     def mousePressEvent(self,event):
         action=self.actionAt(event.position().toPoint())
-        self._press=event.position().toPoint()
-        self._drag_item=action.data() if action else None
+        if event.button()==Qt.LeftButton:
+            self.browser.remember_press(action.data() if action else None,event.globalPosition().toPoint())
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self,event):
-        if event.buttons() & Qt.LeftButton and self._press is not None and isinstance(self._drag_item,(tuple,list)):
-            if (event.position().toPoint()-self._press).manhattanLength()>=QApplication.startDragDistance():
-                payload=QMimeData();payload.setData('application/x-perfume-library-item',json.dumps(self._drag_item).encode())
-                drag=QDrag(self);drag.setMimeData(payload);self._press=None
-                drag.exec(Qt.MoveAction);return
+        if self.browser.track_drag(event.globalPosition().toPoint(),event.buttons()):
+            event.accept();return
         super().mouseMoveEvent(event)
 
-    def dragEnterEvent(self,event):
-        if event.mimeData().hasFormat('application/x-perfume-library-item'):event.acceptProposedAction()
+    def mouseReleaseEvent(self,event):
+        if event.button()==Qt.LeftButton and self.browser.dragging:
+            self.browser.finish_drag(event.globalPosition().toPoint());event.accept();return
+        self.browser.cancel_drag();super().mouseReleaseEvent(event)
 
-    def dragMoveEvent(self,event):
-        if not event.mimeData().hasFormat('application/x-perfume-library-item'):return
-        action=self.actionAt(event.position().toPoint())
-        if action:
-            self.setActiveAction(action)
-            if action.menu() and not action.menu().isVisible():
-                child=action.menu();child.popup(self.mapToGlobal(self.actionGeometry(action).topRight()))
-        event.acceptProposedAction()
-
-    def dropEvent(self,event):
-        if not event.mimeData().hasFormat('application/x-perfume-library-item'):return
-        kind,identifier=json.loads(bytes(event.mimeData().data('application/x-perfume-library-item')).decode())
-        target=self.actionAt(event.position().toPoint());destination=self.folder_id
-        if target and isinstance(target.data(),(tuple,list)) and target.data()[0]=='folder':destination=target.data()[1]
-        self.browser.request('move_folder' if kind=='folder' else 'move',identifier,destination)
-        event.acceptProposedAction()
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key_Escape:self.browser.cancel_drag()
+        super().keyPressEvent(event)
 
     def contextMenuEvent(self,event):
         action=self.actionAt(event.pos())
@@ -60,12 +45,82 @@ class FormulaBrowser(QToolButton):
 
     def __init__(self,db,parent=None):
         super().__init__(parent);self.db=db;self.entries=[];self.index=-1;self.folder_id=None
+        self._press=None;self._drag_item=None;self.dragging=False;self._drag_cursor=False
+        self._retired_entries=[]
         self.setObjectName('formulaBrowser')
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.setPopupMode(QToolButton.InstantPopup);self.setMinimumWidth(300)
-        self.setToolTip('Browse formulas and folders. Right-click for copy, rename, move, export, or remove.')
+        self.setToolTip('Drag between folders, or drop on this bar to move to the library root. Right-click for copy, rename, export, or remove.')
         self.root_menu=LibraryMenu(self,parent=self);self.setMenu(self.root_menu)
         self.root_menu.aboutToShow.connect(self.rebuild_menu);self._update_text()
+        self.root_menu.aboutToHide.connect(self.cancel_drag)
+        # Popup menus hand mouse ownership between windows as submenus open or
+        # close. Observe the original application events, not just source-menu
+        # callbacks, so a held drag survives crossing those window boundaries.
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self,watched,event):
+        if self._press is not None:
+            if event.type()==QEvent.MouseMove:
+                if self.track_drag(event.globalPosition().toPoint(),Qt.LeftButton):return True
+            elif event.type()==QEvent.MouseButtonRelease and event.button()==Qt.LeftButton:
+                if self.dragging:
+                    self.finish_drag(event.globalPosition().toPoint());return True
+                self.cancel_drag()
+            elif event.type()==QEvent.KeyPress and event.key()==Qt.Key_Escape:
+                self.cancel_drag();self.root_menu.close();return True
+            elif event.type()==QEvent.ApplicationDeactivate:self.cancel_drag();self.root_menu.close()
+        return False
+
+    def remember_press(self,item,position):
+        self.cancel_drag()
+        if isinstance(item,(tuple,list)) and len(item)==2 and item[0] in {'formula','folder'}:
+            self._drag_item=tuple(item);self._press=position
+
+    def cancel_drag(self):
+        self._press=None;self._drag_item=None;self.dragging=False
+        self.setProperty('rootDropTarget',False);self.update()
+        if self._drag_cursor:QApplication.restoreOverrideCursor();self._drag_cursor=False
+
+    def menu_at(self,position):
+        # Deepest submenu wins where popup frame rectangles overlap.
+        menus=[self.root_menu]+self.root_menu.findChildren(LibraryMenu)
+        matches=[menu for menu in menus if menu.isVisible() and menu.rect().contains(menu.mapFromGlobal(position))]
+        def depth(menu):
+            value=0;parent=menu.parentWidget()
+            while parent is not None:value+=1;parent=parent.parentWidget()
+            return value
+        return max(matches,key=depth) if matches else None
+
+    def track_drag(self,position,buttons):
+        if not buttons & Qt.LeftButton:
+            return False
+        if self._press is None or self._drag_item is None:return False
+        if not self.dragging and (position-self._press).manhattanLength()<QApplication.startDragDistance():return False
+        if not self.dragging:
+            self.dragging=True;QApplication.setOverrideCursor(Qt.ClosedHandCursor);self._drag_cursor=True
+        menu=self.menu_at(position)
+        self.setProperty('rootDropTarget',self.rect().contains(self.mapFromGlobal(position)))
+        self.update()
+        if menu is not None:
+            action=menu.actionAt(menu.mapFromGlobal(position))
+            menu.setActiveAction(action)
+            if action is not None and action.menu() is not None and not action.menu().isVisible():
+                child=action.menu();child.popup(menu.mapToGlobal(menu.actionGeometry(action).topRight()))
+        return True
+
+    def finish_drag(self,position):
+        item=self._drag_item;menu=self.menu_at(position);destination=None
+        over_bar=self.rect().contains(self.mapFromGlobal(position)) and self.isVisible()
+        valid=(menu is not None or over_bar) and item is not None
+        if valid and menu is not None:
+            destination=menu.folder_id;action=menu.actionAt(menu.mapFromGlobal(position))
+            data=action.data() if action is not None else None
+            if isinstance(data,(tuple,list)) and len(data)==2 and data[0] in {'folder','drop_parent','drop_root'}:destination=data[1]
+            if item[0]=='folder' and destination==item[1]:valid=False
+        self.cancel_drag()
+        if valid:self.request('move_folder' if item[0]=='folder' else 'move',item[1],destination,keep_open=True)
+        else:self.root_menu.close()
 
     def currentData(self):return self.entries[self.index][1] if 0<=self.index<len(self.entries) else None
     def currentText(self):return self.entries[self.index][0] if 0<=self.index<len(self.entries) else ''
@@ -74,7 +129,7 @@ class FormulaBrowser(QToolButton):
 
     def paintEvent(self,event):
         option=QStyleOptionToolButton();self.initStyleOption(option)
-        title=option.text;option.text=''
+        title='Move to library root' if self.property('rootDropTarget') and self.dragging else option.text;option.text=''
         painter=QStylePainter(self);painter.drawComplexControl(QStyle.CC_ToolButton,option)
         painter.setPen(self.palette().color(QPalette.ButtonText))
         label=self.fontMetrics().elidedText(title,Qt.ElideMiddle,max(0,self.width()-38))
@@ -82,6 +137,9 @@ class FormulaBrowser(QToolButton):
         painter.setPen(QPen(self.palette().color(QPalette.ButtonText),2))
         x=self.width()-18;y=self.height()//2
         painter.drawPolyline(QPolygon([QPoint(x-4,y-2),QPoint(x,y+2),QPoint(x+4,y-2)]))
+        if self.property('rootDropTarget'):
+            painter.setPen(QPen(self.palette().color(QPalette.HighlightedText),2))
+            painter.drawRoundedRect(self.rect().adjusted(1,1,-2,-2),4,4)
     def findData(self,data):return next((i for i,entry in enumerate(self.entries) if entry[1]==data),-1)
     def clear(self):self.entries=[];self.index=-1;self._update_text()
     def addItem(self,text,data):
@@ -102,14 +160,86 @@ class FormulaBrowser(QToolButton):
                 parts=folder_parts(self.db,rows[0]['folder_id']);prefix=' / '.join(parts)+' / ' if parts else ''
         self.setText(prefix+self.currentText() if fid else 'Formula library — create or import a formula')
 
-    def request(self,operation,identifier=None,folder_id=None):
-        self.root_menu.close()
-        QTimer.singleShot(0,lambda:self.libraryAction.emit(operation,identifier,folder_id))
+    def request(self,operation,identifier=None,folder_id=None,*,keep_open=False):
+        self.cancel_drag()
+        if keep_open:
+            def move_and_refresh():
+                # The release must unwind first. Keep popup windows and all
+                # unchanged actions alive while applying the resulting diff.
+                self.libraryAction.emit(operation,identifier,folder_id)
+                self.refresh_open_menus()
+            QTimer.singleShot(0,self,move_and_refresh)
+        else:
+            self.root_menu.close()
+            QTimer.singleShot(0,self,lambda:self.libraryAction.emit(operation,identifier,folder_id))
+
+    def refresh_open_menus(self):
+        menus=[self.root_menu]+self.root_menu.findChildren(LibraryMenu)
+        for menu in menus:
+            if not menu.isVisible():continue
+            desired=[('folder',row['id'],row['name']) for row in self.db.query('SELECT id,name FROM formula_folders WHERE parent_id IS ? ORDER BY name COLLATE NOCASE',(menu.folder_id,))]
+            desired += [('formula',row['id'],row['name']) for row in self.db.query('SELECT id,name FROM formulas WHERE folder_id IS ? ORDER BY name COLLATE NOCASE',(menu.folder_id,))]
+            wanted={(kind,identifier) for kind,identifier,_ in desired};existing={}
+            for action in menu.actions():
+                data=action.data()
+                if not isinstance(data,(tuple,list)) or len(data)!=2 or data[0] not in {'formula','folder'}:continue
+                key=tuple(data)
+                if key in wanted:existing[key]=action
+                else:
+                    menu.removeAction(action)
+                    # Keep removed actions alive until the popup session ends:
+                    # Qt may still hold its original pressed-action pointer.
+                    self._retired_entries.append(action)
+                    if action.menu() is not None:
+                        child=action.menu();child.hide();child.setParent(self.root_menu,Qt.Popup)
+                    else:action.setParent(self)
+            before=None
+            for kind,identifier,name in reversed(desired):
+                key=(kind,identifier);action=existing.get(key)
+                if action is None:
+                    if kind=='folder':
+                        child=LibraryMenu(self,identifier,menu);child.setTitle(name)
+                        action=child.menuAction();action.setData(key)
+                        action.setIcon(self.style().standardIcon(QStyle.SP_DirIcon))
+                        child.aboutToShow.connect(lambda m=child,folder=identifier:self.populate_once(m,folder))
+                    else:
+                        from PySide6.QtGui import QAction
+                        action=QAction(name,menu);action.setData(key);action.setCheckable(True)
+                        action.setIcon(self.style().standardIcon(QStyle.SP_FileIcon))
+                        action.triggered.connect(lambda _=False,fid=identifier:self.setCurrentIndex(self.findData(fid)))
+                    menu.insertAction(before,action)
+                if kind=='formula':action.setChecked(identifier==self.currentData())
+                before=action
+            menu.update()
 
     def rebuild_menu(self):
-        self.root_menu.clear();self.populate(self.root_menu,None)
+        if self.dragging:return
+        for entry in self._retired_entries:
+            child=entry.menu()
+            if child is not None:child.setParent(None);child.deleteLater()
+            else:entry.deleteLater()
+        self._retired_entries=[]
+        self.clear_menu(self.root_menu);self.populate(self.root_menu,None)
+
+    @staticmethod
+    def clear_menu(menu):
+        # QMenu.clear() removes actions but retains parented submenu widgets.
+        # Retire those widgets after the current event returns; never during a drag.
+        children=[action.menu() for action in menu.actions() if action.menu() is not None]
+        menu.clear()
+        for child in children:
+            child.hide();child.setParent(None);child.deleteLater()
 
     def populate(self,menu,folder_id):
+        if folder_id is None:
+            target=menu.addAction('Library root');target.setData(('drop_root',None))
+        else:
+            rows=self.db.query('SELECT parent_id FROM formula_folders WHERE id=?',(folder_id,))
+            parent_id=rows[0]['parent_id'] if rows else None
+            target=menu.addAction('↑ Parent folder' if parent_id is not None else '↑ Library root')
+            target.setData(('drop_parent',parent_id))
+        target.setToolTip('Drag a formula or folder here to move it out of this folder.')
+        menu.addSeparator()
         for label,operation in [('New formula…','new'),('New folder…','new_folder'),('Import formula…','import'),('Paste formula…','paste')]:
             action=menu.addAction(label);action.triggered.connect(lambda _=False,op=operation,folder=folder_id:self.request(op,None,folder))
         menu.addSeparator()
@@ -126,7 +256,8 @@ class FormulaBrowser(QToolButton):
             action.triggered.connect(lambda _=False,fid=row['id']:self.setCurrentIndex(self.findData(fid)))
 
     def populate_once(self,menu,folder_id):
-        menu.clear();self.populate(menu,folder_id)
+        if self.dragging and menu.actions():return
+        self.clear_menu(menu);self.populate(menu,folder_id)
 
     def context_menu(self,kind,identifier,folder_id=None):
         menu=QMenu(self)

@@ -44,6 +44,13 @@ class OCRWord:
         return self.top + self.height / 2
 
 
+@dataclass
+class OCRExtraction:
+    rows: list[dict]
+    text: str
+    warnings: list[str]
+
+
 def _runtime_roots() -> list[Path]:
     roots: list[Path] = []
     if getattr(sys, 'frozen', False):
@@ -181,7 +188,7 @@ def get_words(image, psm: int = 6) -> list[OCRWord]:
     processed=preprocess_image(image)
     config=(f'--oem 3 --psm {psm} '
             '-c preserve_interword_spaces=1')
-    data=pytesseract.image_to_data(processed,lang='eng',config=config,output_type=pytesseract.Output.DICT)
+    data=pytesseract.image_to_data(processed,lang='eng',config=config,output_type=pytesseract.Output.DICT,timeout=45)
     out=[]
     for i,raw in enumerate(data.get('text',[])):
         text=clean_token(raw)
@@ -218,7 +225,7 @@ def group_rows(words: Iterable[OCRWord]) -> list[list[OCRWord]]:
 
 def _number(text: str):
     s=clean_token(text).replace(',','.').replace('%','')
-    if not re.fullmatch(r'\d+(?:\.\d+)?',s):
+    if not re.fullmatch(r'(?:\d+(?:\.\d+)?|\.\d+)',s):
         return None
     try:return float(s)
     except Exception:return None
@@ -233,6 +240,12 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
     if not row:
         return None
     words=sorted(row,key=lambda w:w.left)
+    # Units are column annotations, not part of the ingredient name. Convert mg
+    # to grams so mixed-unit screenshots preserve their relative quantities.
+    unit_indices=[i for i,w in enumerate(words) if i>0 and w.text.lower() in {'g','mg','gram','grams','parts'} and _number(words[i-1].text) is not None]
+    units=[words[i].text.lower() for i in unit_indices]
+    words=[w for i,w in enumerate(words) if i not in unit_indices]
+    if not words:return None
     texts=[w.text for w in words]
     joined=' '.join(texts)
     low=re.sub(r'[^a-z0-9% ]+',' ',joined.lower())
@@ -302,26 +315,39 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
     if not re.search(r'[A-Za-z]',name) or len(name)<=1:return None
     if name.lower() in {'total','formula','ingredient','material','compound','grams','gram','parts'}:return None
     if weight is None and pct_abs is None and pct_rel is None:return None
+    if units and units[-1]=='mg' and weight is not None:weight/=1000.0
     return {'name':name,'cas':cas,'weight':weight,'predilution_pct':predilution_pct,'percent_rel':pct_rel,'percent_abs':pct_abs}
 
+def extract_image(image, source: str = 'OCR') -> OCRExtraction:
+    def interpret(words):
+        grouped=group_rows(words);parsed=[];warnings=[]
+        for row in grouped:
+            item=parse_word_row(row)
+            if item:
+                item['source']=source;parsed.append(item)
+                if any(_number(word.text) is not None and _number(next_word.text) is None
+                       and not CAS_RE.fullmatch(next_word.text)
+                       and next_word.left-(word.left+word.width)>word.height*2
+                       and next_word.text.lower() not in {'g','mg','gram','grams','parts','%'}
+                       for word,next_word in zip(row,row[1:])):
+                    warnings.append('Possible merged columns: '+' '.join(w.text for w in row))
+                if any(w.conf<60 for w in row):
+                    warnings.append('Low OCR confidence: '+' '.join(w.text for w in row))
+            elif any(_number(w.text) is not None for w in row):
+                warnings.append('Unparsed line: '+' '.join(w.text for w in row))
+        return OCRExtraction(parsed,'\n'.join(' '.join(w.text for w in row) for row in grouped),warnings)
+    result=interpret(get_words(image,psm=6))
+    if len(result.rows)<2 or result.warnings:
+        alternate=interpret(get_words(image,psm=11))
+        # A retry must not discard a better first pass.
+        if (len(alternate.rows),-len(alternate.warnings))>(len(result.rows),-len(result.warnings)):
+            result=alternate
+    result.warnings.insert(0,'Check names, decimal points, amount columns and dilutions against the image before importing.')
+    return result
+
+
 def rows_from_image(image, source: str = 'OCR') -> list[dict]:
-    words=get_words(image,psm=6)
-    parsed=[]
-    for row in group_rows(words):
-        x=parse_word_row(row)
-        if x:
-            x['source']=source
-            parsed.append(x)
-    if len(parsed)<2:
-        # A different layout sometimes works better with sparse text mode.
-        words=get_words(image,psm=11)
-        parsed=[]
-        for row in group_rows(words):
-            x=parse_word_row(row)
-            if x:
-                x['source']=source
-                parsed.append(x)
-    return parsed
+    return extract_image(image,source).rows
 
 
 def rows_from_image_path(path: str | Path) -> list[dict]:

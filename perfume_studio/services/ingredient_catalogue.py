@@ -64,7 +64,7 @@ def ensure_schema(conn):
     create_browse_views(conn)
 
 
-def search_catalogue(db, name: str = '', cas: str = '', limit: int = 50) -> list[dict]:
+def search_catalogue(db, name: str = '', cas: str = '', limit: int = 50, include_prefix: bool = False) -> list[dict]:
     """Indexed exact alias/CAS lookup, followed by bounded prefix suggestions."""
     try:
         if cas:
@@ -80,11 +80,11 @@ def search_catalogue(db, name: str = '', cas: str = '', limit: int = 50) -> list
             rows=db.query('''SELECT p.*,a.alias AS matched_alias,1.0 AS score
                 FROM catalogue_aliases a JOIN catalogue_products p ON p.id=a.product_id
                 WHERE a.normalized_alias=? ORDER BY p.source,p.name LIMIT ?''',(key,limit))
-            if not rows:
-                rows=db.query('''SELECT p.*,a.alias AS matched_alias,0.85 AS score
+            if not rows or include_prefix:
+                rows=list(rows)+list(db.query('''SELECT p.*,a.alias AS matched_alias,0.85 AS score
                     FROM catalogue_aliases a JOIN catalogue_products p ON p.id=a.product_id
                     WHERE a.normalized_alias>=? AND a.normalized_alias<?
-                    ORDER BY a.normalized_alias LIMIT ?''',(key,key+'\uffff',limit))
+                    ORDER BY a.normalized_alias LIMIT ?''',(key,key+'\uffff',limit)))
         out=[];seen=set()
         for row in rows:
             if row['id'] in seen:continue
@@ -112,9 +112,15 @@ def resolve_catalogue_identity(db, name: str) -> dict | None:
     eligible=[r for r in exact if r['auto_eligible']]
     if not eligible or len(cases)!=1:return None
     # An exact blend/dilution product name must not inherit a pure substance identity.
-    if any(r['kind'] in {'blend','dilution'} for r in exact):return None
+    if any(r['kind'] in {'blend','dilution'} and normalize_alias(r['principal_name'])==normalize_alias(name) for r in exact):return None
     result=dict(eligible[0]);result['canonical']=result['principal_name']
     return result
+
+
+def catalogue_identity_conflict(db,name):
+    exact=[row for row in search_catalogue(db,name,limit=500) if row['score']==1]
+    return (len({row['cas'] for row in exact if row['cas']})>1 or
+            any(row['kind'] in {'blend','dilution'} and normalize_alias(row['principal_name'])==normalize_alias(name) for row in exact))
 
 
 def install_catalogue(db, path: str | Path) -> dict:

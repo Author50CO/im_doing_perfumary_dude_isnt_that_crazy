@@ -55,7 +55,7 @@ def test_fraterworks_does_not_import_cas_from_comparison_prose(tmp_path):
     assert c.execute('SELECT identifier FROM catalogue_identifiers').fetchall()==[('24851-98-7',)]
 
 
-def test_new_reference_preserves_user_inventory_and_aliases(tmp_path):
+def test_reference_resolution_ignores_preserved_user_aliases(tmp_path):
     from perfume_studio.services.transparency_lookup import save_material_alias,resolve_local_identity
     b,path=make_catalogue(tmp_path)
     b.add('Symrise','https://example.org/a','Example','98-86-2',kind='chemical')
@@ -63,7 +63,8 @@ def test_new_reference_preserves_user_inventory_and_aliases(tmp_path):
     db.execute("INSERT INTO materials(name,cas) VALUES('Private stock','24851-98-7')")
     save_material_alias(db,'Example','24851-98-7',source='User inventory')
     install_catalogue(db,path)
-    assert resolve_local_identity(db,'Example')['cas']=='24851-98-7'
+    assert resolve_local_identity(db,'Example')['cas']=='98-86-2'
+    assert db.query("SELECT cas FROM material_aliases WHERE alias='Example'")[0]['cas']=='24851-98-7'
     assert db.list_materials()[0]['name']=='Private stock'
 
 
