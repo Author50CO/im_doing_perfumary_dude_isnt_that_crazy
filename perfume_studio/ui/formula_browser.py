@@ -8,6 +8,7 @@ from perfume_studio.services.formula_library import folder_parts
 class LibraryMenu(QMenu):
     def __init__(self,browser,folder_id=None,parent=None):
         super().__init__(parent);self.browser=browser;self.folder_id=folder_id
+        self.revision=-1
         self.setMouseTracking(True)
 
     def mousePressEvent(self,event):
@@ -43,10 +44,12 @@ class FormulaBrowser(QToolButton):
     aboutToChange=Signal()
     libraryAction=Signal(str,object,object)
 
-    def __init__(self,db,parent=None):
+    def __init__(self,db,parent=None,kind='formula'):
         super().__init__(parent);self.db=db;self.entries=[];self.index=-1;self.folder_id=None
+        self.kind=kind
         self._press=None;self._drag_item=None;self.dragging=False;self._drag_cursor=False
         self._retired_entries=[]
+        self._revision=0
         self.setObjectName('formulaBrowser')
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.setPopupMode(QToolButton.InstantPopup);self.setMinimumWidth(300)
@@ -100,11 +103,12 @@ class FormulaBrowser(QToolButton):
         if not self.dragging:
             self.dragging=True;QApplication.setOverrideCursor(Qt.ClosedHandCursor);self._drag_cursor=True
         menu=self.menu_at(position)
-        self.setProperty('rootDropTarget',self.rect().contains(self.mapFromGlobal(position)))
-        self.update()
+        over_root=self.rect().contains(self.mapFromGlobal(position))
+        if bool(self.property('rootDropTarget'))!=over_root:
+            self.setProperty('rootDropTarget',over_root);self.update()
         if menu is not None:
             action=menu.actionAt(menu.mapFromGlobal(position))
-            menu.setActiveAction(action)
+            if menu.activeAction() is not action:menu.setActiveAction(action)
             if action is not None and action.menu() is not None and not action.menu().isVisible():
                 child=action.menu();child.popup(menu.mapToGlobal(menu.actionGeometry(action).topRight()))
         return True
@@ -141,7 +145,7 @@ class FormulaBrowser(QToolButton):
             painter.setPen(QPen(self.palette().color(QPalette.HighlightedText),2))
             painter.drawRoundedRect(self.rect().adjusted(1,1,-2,-2),4,4)
     def findData(self,data):return next((i for i,entry in enumerate(self.entries) if entry[1]==data),-1)
-    def clear(self):self.entries=[];self.index=-1;self._update_text()
+    def clear(self):self.entries=[];self.index=-1;self._revision+=1;self._update_text()
     def addItem(self,text,data):
         self.entries.append((text,data))
         if self.index<0:self.index=0;self._update_text()
@@ -158,7 +162,8 @@ class FormulaBrowser(QToolButton):
             rows=self.db.query('SELECT folder_id FROM formulas WHERE id=?',(fid,))
             if rows:
                 parts=folder_parts(self.db,rows[0]['folder_id']);prefix=' / '.join(parts)+' / ' if parts else ''
-        self.setText(prefix+self.currentText() if fid else 'Formula library — create or import a formula')
+        noun='accord' if self.kind=='accord' else 'formula'
+        self.setText(prefix+self.currentText() if fid else f'{noun.capitalize()} library — create or import an {noun}' if self.kind=='accord' else 'Formula library — create or import a formula')
 
     def request(self,operation,identifier=None,folder_id=None,*,keep_open=False):
         self.cancel_drag()
@@ -166,19 +171,19 @@ class FormulaBrowser(QToolButton):
             def move_and_refresh():
                 # The release must unwind first. Keep popup windows and all
                 # unchanged actions alive while applying the resulting diff.
-                self.libraryAction.emit(operation,identifier,folder_id)
+                self._revision+=1;self.libraryAction.emit(operation,identifier,folder_id)
                 self.refresh_open_menus()
             QTimer.singleShot(0,self,move_and_refresh)
         else:
             self.root_menu.close()
             QTimer.singleShot(0,self,lambda:self.libraryAction.emit(operation,identifier,folder_id))
 
-    def refresh_open_menus(self):
+    def refresh_open_menus(self,extra=None):
         menus=[self.root_menu]+self.root_menu.findChildren(LibraryMenu)
         for menu in menus:
-            if not menu.isVisible():continue
+            if (not menu.isVisible() and menu is not extra) or menu.revision==self._revision:continue
             desired=[('folder',row['id'],row['name']) for row in self.db.query('SELECT id,name FROM formula_folders WHERE parent_id IS ? ORDER BY name COLLATE NOCASE',(menu.folder_id,))]
-            desired += [('formula',row['id'],row['name']) for row in self.db.query('SELECT id,name FROM formulas WHERE folder_id IS ? ORDER BY name COLLATE NOCASE',(menu.folder_id,))]
+            desired += [('formula',row['id'],row['name']) for row in self.db.query('SELECT id,name FROM formulas WHERE folder_id IS ? AND kind=? ORDER BY name COLLATE NOCASE',(menu.folder_id,self.kind))]
             wanted={(kind,identifier) for kind,identifier,_ in desired};existing={}
             for action in menu.actions():
                 data=action.data()
@@ -211,6 +216,7 @@ class FormulaBrowser(QToolButton):
                 if kind=='formula':action.setChecked(identifier==self.currentData())
                 before=action
             menu.update()
+            menu.revision=self._revision
 
     def rebuild_menu(self):
         if self.dragging:return
@@ -231,6 +237,7 @@ class FormulaBrowser(QToolButton):
             child.hide();child.setParent(None);child.deleteLater()
 
     def populate(self,menu,folder_id):
+        menu.revision=self._revision
         if folder_id is None:
             target=menu.addAction('Library root');target.setData(('drop_root',None))
         else:
@@ -240,7 +247,8 @@ class FormulaBrowser(QToolButton):
             target.setData(('drop_parent',parent_id))
         target.setToolTip('Drag a formula or folder here to move it out of this folder.')
         menu.addSeparator()
-        for label,operation in [('New formula…','new'),('New folder…','new_folder'),('Import formula…','import'),('Paste formula…','paste')]:
+        noun='accord' if self.kind=='accord' else 'formula'
+        for label,operation in [(f'New {noun}…','new'),('New folder…','new_folder'),(f'Import {noun}…','import')]:
             action=menu.addAction(label);action.triggered.connect(lambda _=False,op=operation,folder=folder_id:self.request(op,None,folder))
         menu.addSeparator()
         for row in self.db.query('SELECT * FROM formula_folders WHERE parent_id IS ? ORDER BY name COLLATE NOCASE',(folder_id,)):
@@ -248,7 +256,7 @@ class FormulaBrowser(QToolButton):
             child.setIcon(self.style().standardIcon(QStyle.SP_DirIcon))
             child.menuAction().setData(('folder',row['id']));menu.addMenu(child)
             child.aboutToShow.connect(lambda m=child,folder=row['id']:self.populate_once(m,folder))
-        rows=self.db.query('SELECT id,name FROM formulas WHERE folder_id IS ? ORDER BY name COLLATE NOCASE',(folder_id,))
+        rows=self.db.query('SELECT id,name FROM formulas WHERE folder_id IS ? AND kind=? ORDER BY name COLLATE NOCASE',(folder_id,self.kind))
         for row in rows:
             action=menu.addAction(row['name']);action.setData(('formula',row['id']));action.setCheckable(True)
             action.setIcon(self.style().standardIcon(QStyle.SP_FileIcon))
@@ -256,7 +264,8 @@ class FormulaBrowser(QToolButton):
             action.triggered.connect(lambda _=False,fid=row['id']:self.setCurrentIndex(self.findData(fid)))
 
     def populate_once(self,menu,folder_id):
-        if self.dragging and menu.actions():return
+        if menu.revision==self._revision:return
+        if self.dragging and menu.actions():self.refresh_open_menus(extra=menu);return
         self.clear_menu(menu);self.populate(menu,folder_id)
 
     def context_menu(self,kind,identifier,folder_id=None):
@@ -264,8 +273,10 @@ class FormulaBrowser(QToolButton):
         if kind=='formula':
             for label,op in [('Copy…','copy'),('Rename…','rename'),('Export TXT…','export'),('Remove','remove')]:
                 action=menu.addAction(label);action.triggered.connect(lambda _=False,operation=op:self.request(operation,identifier,folder_id))
+            if self.kind=='formula':
+                action=menu.addAction('Convert to accord');action.triggered.connect(lambda:self.request('convert_accord',identifier,folder_id))
         else:
-            for label,op in [('New formula…','new'),('New folder…','new_folder')]:
+            for label,op in [('New accord…' if self.kind=='accord' else 'New formula…','new'),('New folder…','new_folder')]:
                 action=menu.addAction(label);action.triggered.connect(lambda _=False,operation=op:self.request(operation,None,identifier))
             if identifier is not None:
                 menu.addSeparator()

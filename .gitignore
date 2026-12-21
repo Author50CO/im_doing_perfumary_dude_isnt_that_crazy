@@ -15,6 +15,9 @@ release/
 
 # User/private application data
 user_data/
+latest/
+output/
+data/_backups/
 *.log
 
 # IDE / OS
@@ -35,3 +38,5 @@ tmp/
 *.sqlite-shm
 .build_user_data_backup*/
 .portable_zip_stage/
+ladanon_chrome_helper/receiver_config.json
+ladanon_chrome_helper/config.js

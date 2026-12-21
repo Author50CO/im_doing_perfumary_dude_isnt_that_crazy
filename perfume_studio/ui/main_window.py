@@ -1,16 +1,18 @@
 from __future__ import annotations
 from pathlib import Path
+from perfume_studio.ui.analysis import AnalysisTab, POSITIONS, pyramid, effective_positions, suggested_positions
+from perfume_studio.ui.suppliers import SupplierCombo
 import webbrowser
 import re
 import logging
 
-from PySide6.QtCore import Qt, QTimer, QEvent, Signal
+from PySide6.QtCore import Qt, QTimer, QEvent, Signal, QPersistentModelIndex
 from PySide6.QtGui import QKeySequence, QColor, QBrush,QPalette
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QTableWidget, QTableWidgetItem,
     QPushButton, QLabel, QLineEdit, QComboBox, QDoubleSpinBox, QMessageBox, QFileDialog,
     QDialog, QFormLayout, QTextEdit, QDialogButtonBox, QHeaderView, QAbstractItemView,
-    QSpinBox, QGroupBox, QSplitter, QApplication, QMenu, QColorDialog, QStyledItemDelegate, QCompleter, QCheckBox,QStyleOptionViewItem,QStyle
+    QSpinBox, QGroupBox, QSplitter, QApplication, QMenu, QInputDialog, QColorDialog, QStyledItemDelegate, QCompleter, QCheckBox,QStyleOptionViewItem,QStyle,QTextBrowser
 )
 
 from perfume_studio.services.formula_engine import FormulaLine, calculate_manufacturing_plan
@@ -67,7 +69,7 @@ class MaterialDialog(QDialog):
         self.parent_combo=QComboBox(); self.parent_combo.addItem('(none)', None)
         for m in db.list_materials(): self.parent_combo.addItem(material_label(m), m['id'])
         self.solvent=QLineEdit(); self.density=QDoubleSpinBox(); self.density.setRange(0,10); self.density.setDecimals(5); self.density.setSpecialValueText('')
-        self.supplier=QLineEdit(); self.cost=QDoubleSpinBox(); self.cost.setRange(0,1e9); self.cost.setDecimals(6)
+        self.supplier=SupplierCombo(db); self.cost=QDoubleSpinBox(); self.cost.setRange(0,1e9); self.cost.setDecimals(6)
         self.stock=QDoubleSpinBox(); self.stock.setRange(-1e9,1e9); self.stock.setDecimals(4)
         self.notes=QTextEdit(); self.notes.setMaximumHeight(80)
         for label,w in [('Name',self.name),('CAS',self.cas),('Type',self.type),('Concentration %',self.concentration),('Parent material',self.parent_combo),('Solvent',self.solvent),('Density g/mL',self.density),('Supplier',self.supplier),('Cost / g',self.cost),('Stock g',self.stock),('Notes',self.notes)]: form.addRow(label,w)
@@ -117,26 +119,58 @@ class MaterialDetailsDialog(QDialog):
         basic=QWidget();form=QFormLayout(basic)
         self.name=QLineEdit(material['name'] or '');self.cas=QLineEdit(material['cas'] or '')
         self.pred=QLineEdit((material['predilutions'] if 'predilutions' in material.keys() else '') or f"{float(material['concentration_pct'] or 100):g}")
-        self.type=QComboBox();self.type.addItems(['raw','natural','dilution','base']);self.type.setCurrentText(material['material_type'] or 'raw')
-        self.supplier=QLineEdit(material['supplier'] or '');self.price=QDoubleSpinBox();self.price.setRange(0,1e12);self.price.setDecimals(6);self.price.setValue(float(material['purchase_price'] or 0))
+        self.pred.setPlaceholderText('example) 1, 10, 20')
+        pred_palette=self.pred.palette();pred_palette.setColor(QPalette.PlaceholderText,QColor('#a5b4aa' if pred_palette.base().color().lightness()<128 else '#65736a'));self.pred.setPalette(pred_palette)
+        self.supplier=SupplierCombo(db,self,material['supplier'] or '');self.supplier.setEditable(True);self.price=QDoubleSpinBox();self.price.setRange(0,1e12);self.price.setDecimals(6);self.price.setValue(float(material['purchase_price'] or 0))
         self.gram=QDoubleSpinBox();self.gram.setRange(0,1e12);self.gram.setDecimals(6);self.gram.setValue(float(material['stock_g'] or 0))
-        self.price_per_g=QLabel('')
+        self.price_per_g=QLineEdit();self.price_per_g.setReadOnly(True);self.price_per_g.setAlignment(Qt.AlignLeft)
         self.solvent=QLineEdit(material['solvent'] or '');self.density=QDoubleSpinBox();self.density.setRange(0,20);self.density.setDecimals(6);self.density.setSpecialValueText('');self.density.setValue(float(material['density'] or 0))
-        self.density_hint=QLabel('');self.density_hint.setWordWrap(True)
-        self.note_position=QComboBox();self.note_position.addItems(['','Top','Mid','Base'])
+        self.density_hint=QLabel('');self.density_hint.setWordWrap(True);self.density.hide();self.density_hint.hide()
+        self.note_position=QComboBox();self.note_position.addItem('Unknown','(none)')
+        for position in POSITIONS:self.note_position.addItem(position,position)
+        suggestion=suggested_positions(db).get(self.material_id)
+        suggestion_label='Use Database Suggestion'
+        if suggestion:
+            import urllib.parse
+            evidence=suggestion[1]
+            if 'fraterworks.com' in evidence:source='Fraterworks'
+            elif evidence.startswith('Estimated'):source='Estimated, low confidence'
+            else:
+                links=[line for line in evidence.splitlines() if line.startswith('http')]
+                source=urllib.parse.urlparse(links[0]).netloc if links else 'Database'
+            suggestion_label+=f' ({suggestion[0]} - source: {source})'
+        self.note_position.addItem(suggestion_label,'')
+        if suggestion:self.note_position.setToolTip(suggestion[1])
         saved_position=(detail.get('note_position') or '').strip()
         assigned=db.query('SELECT ng.id,ng.name,ng.color_hex,ng.position FROM material_note_groups mng JOIN note_groups ng ON ng.id=mng.note_group_id WHERE mng.material_id=? ORDER BY ng.sort_order,ng.name COLLATE NOCASE',(self.material_id,))
         if not saved_position and assigned:
             saved_position=(assigned[0]['position'] or '').strip()
-        self.note_position.setCurrentText(saved_position)
+        self.note_position.setCurrentIndex(max(0,self.note_position.findData(saved_position)))
         self.scent_group=QComboBox();self.scent_group.addItem('(none)',None)
         self._reload_scent_groups(select_id=(int(assigned[0]['id']) if assigned else None))
         scent_row=QWidget();scent_lay=QHBoxLayout(scent_row);scent_lay.setContentsMargins(0,0,0,0);scent_lay.addWidget(self.scent_group,1)
         add_scent=QPushButton('Add Scent Group');add_scent.clicked.connect(self.add_scent_group);scent_lay.addWidget(add_scent)
         self.notes=QTextEdit();self.notes.setMaximumHeight(72);self.notes.setPlainText(material['notes'] or '')
         self._odor_notes_original=detail.get('odor_notes') or ''
-        for label,w in [('Name',self.name),('CAS No.',self.cas),('Predilution %',self.pred),('Type',self.type),('Supplier',self.supplier),('Price',self.price),('Gram',self.gram),('Price / gram',self.price_per_g),('Top / Mid / Base',self.note_position),('Scent Group',scent_row),('Notes',self.notes),('Solvent',self.solvent),('Density g/mL',self.density),('Density source',self.density_hint)]:form.addRow(label,w)
+        pricing=QWidget();pricing_row=QHBoxLayout(pricing);pricing_row.setContentsMargins(0,0,0,0)
+        for label,field in (('Price',self.price),('Gram',self.gram),('Price / gram',self.price_per_g)):
+            pricing_row.addWidget(QLabel(label));pricing_row.addWidget(field,1)
+        for label,w in [('Name',self.name),('CAS No.',self.cas),('Predilution %',self.pred),('Supplier',self.supplier),('',pricing),('Top / Mid / Base',self.note_position),('Scent Group',scent_row),('Notes',self.notes)]:form.addRow(label,w)
+
+        from perfume_studio.services.material_descriptions import material_descriptions
+        self.vendor_description=QTextBrowser()
+        self.vendor_description.setOpenExternalLinks(True)
+        self.vendor_description.document().setDefaultStyleSheet("a { color: #559cce; }")
+        self.vendor_description.setMinimumHeight(120)
+        self.vendor_description.setHtml(material_descriptions(db,self.cas.text()))
+        self.cas.textChanged.connect(lambda value:self.vendor_description.setHtml(material_descriptions(db,value)))
+        form.addRow('Vendor descriptions / sources',self.vendor_description)
         self.price.valueChanged.connect(self._recalc_price);self.gram.valueChanged.connect(self._recalc_price);self._recalc_price();tabs.addTab(basic,'Details')
+
+        from perfume_studio.ui.usage_editor import UsageEditor
+        self.usage_editor=UsageEditor(db,self.material_id,material['name'],self.cas.text(),self)
+        tabs.addTab(self.usage_editor,'Usage')
+        self.cas.textChanged.connect(self.usage_editor.load)
 
         ifra_tab=QWidget();iv=QVBoxLayout(ifra_tab);self.ifra_text=QTextEdit();self.ifra_text.setReadOnly(True);iv.addWidget(self.ifra_text,1)
         ib=QPushButton('Refresh from bundled IFRA 51');ib.clicked.connect(self.refresh_ifra);iv.addWidget(ib);tabs.addTab(ifra_tab,'IFRA')
@@ -251,17 +285,19 @@ class MaterialDetailsDialog(QDialog):
             conn.execute('DELETE FROM material_note_groups WHERE material_id=?',(self.material_id,))
             if gid is not None:
                 conn.execute('INSERT INTO material_note_groups(material_id,note_group_id) VALUES(?,?)',(self.material_id,int(gid)))
-        return (self.note_position.currentText() if hasattr(self,'note_position') else '')
+        return (self.note_position.currentData() if hasattr(self,'note_position') else '') or ''
 
     def _save_and_accept(self):
         try:
             name=self.name.text().strip()
             if not name:raise ValueError('Name is required.')
+            usage_values=self.usage_editor.pending()
             preds=self._pred_values(self.pred.text());pred_text=', '.join(f'{v:g}' for v in preds);price=self.price.value();gram=self.gram.value();unit=price/gram if gram>0 else 0
-            mtype=self.type.currentText() or ('dilution' if preds[0]<99.999 else 'raw')
+            mtype=self.material['material_type'] or 'raw'
             self.db.execute("""UPDATE materials SET name=?,cas=?,material_type=?,concentration_pct=?,predilutions=?,solvent=?,density=?,supplier=?,purchase_price=?,unit_cost_per_g=?,stock_g=?,notes=? WHERE id=?""",
                             (name,self.cas.text().strip(),mtype,preds[0],pred_text,self.solvent.text().strip(),self.density.value() or None,self.supplier.text().strip(),price if price>0 else None,unit,gram,self.notes.toPlainText().strip(),self.material_id))
             position=self._save_group_assignment();self.refresh_ifra();save_reference_snapshot(self.db,self.material_id,self._ifra,self._pubchem,position,self._odor_notes_original,self._comptox)
+            self.usage_editor.save(usage_values)
             self.accept()
         except Exception as e:QMessageBox.critical(self,'Save failed',str(e))
 
@@ -299,6 +335,21 @@ class CurrentRowTintDelegate(QStyledItemDelegate):
             painter.save()
             painter.fillRect(option.rect, QColor(80, 140, 210, 22))
             painter.restore()
+
+
+class SupplierDelegate(CurrentRowTintDelegate):
+    def __init__(self,view,db):
+        super().__init__(view)
+        self.db=db
+
+    def createEditor(self,parent,option,index):
+        return SupplierCombo(self.db,parent,index.data() or '')
+
+    def setEditorData(self,editor,index):
+        editor.setText(index.data() or '')
+
+    def setModelData(self,editor,model,index):
+        model.setData(index,editor.currentText(),Qt.EditRole)
 
 
 class SpreadsheetTable(QTableWidget):
@@ -399,8 +450,9 @@ class InventoryTab(QWidget):
     COL_SUPPLIER = 9
     COL_TYPE = 10
     COL_SOLVENT = 11
+    COL_LADANON = 12
 
-    HEADERS = ['ID', 'Group', 'Name', 'Predilution %', 'Price', 'Gram', 'Price / gram', 'Notes', 'CAS No.', 'Supplier', 'Type', 'Solvent']
+    HEADERS = ['ID', 'Group', 'Name', 'Predilution %', 'Price', 'Gram', 'Price / gram', 'Notes', 'CAS No.', 'Supplier', 'Type', 'Solvent', 'Ladanon']
 
     def __init__(self, db, changed_callback=None):
         super().__init__()
@@ -410,6 +462,8 @@ class InventoryTab(QWidget):
         self._updating = False
         self._dirty = False
         self._cas_reference_cache={}
+        from perfume_studio.services.ladanon_data import LadanonIndex
+        self._ladanon_index=LadanonIndex(db)
 
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -420,7 +474,7 @@ class InventoryTab(QWidget):
 
         actions = [
             ('Paste List', self.paste_button),
-            ('Resolve CAS enrichment', self.resolve_enrich_error),
+            ('Enrich CAS', self.resolve_enrich_error),
             ('+ Row', self.add_blank_row),
             ('Delete Row(s)', self.delete_rows),
         ]
@@ -434,7 +488,7 @@ class InventoryTab(QWidget):
             'Paste one material per line or paste a table from Excel. '
             'Examples: “Evernyl 10%”, “Ambroxan (20% DPG)”. '
             'CAS is resolved automatically, offline, from the bundled fragrance identity database + official IFRA 51 data when a Name is entered. '
-            'Resolve Enrich Error ranks the closest identities automatically; if local data is insufficient it queries PubChem in the background, so you never search databases manually. '
+            'Enrich CAS suggests reference matches for missing CAS values. Run it again on an existing CAS to choose a replacement manually. '
             'Price / gram is calculated automatically and every edit auto-saves. Click a cell and type, or use Ctrl+V, Ctrl+C and Delete.'
         )
         self.help.setWordWrap(True)
@@ -442,6 +496,7 @@ class InventoryTab(QWidget):
 
         self.table = SpreadsheetTable(0, len(self.HEADERS), paste_callback=self.paste_text, save_callback=lambda:self.save_all(silent=True))
         self.table.setHorizontalHeaderLabels(self.HEADERS)
+        self.table.setColumnHidden(self.COL_GROUP, True)
         self.table.setColumnHidden(self.COL_ID, True)
         self.table.setColumnHidden(self.COL_TYPE, True)
         self.table.setColumnHidden(self.COL_SOLVENT, True)
@@ -469,7 +524,10 @@ class InventoryTab(QWidget):
         self.table.setColumnWidth(self.COL_UNIT, 110)
         self.table.setColumnWidth(self.COL_NOTES, 260)
         self.table.setColumnWidth(self.COL_CAS, 150)
+        self.table.setColumnWidth(self.COL_LADANON, 145)
+        header.moveSection(header.visualIndex(self.COL_LADANON),header.visualIndex(self.COL_CAS)+1)
         self.table.setColumnWidth(self.COL_SUPPLIER, 190)
+        self.table.setItemDelegateForColumn(self.COL_SUPPLIER,SupplierDelegate(self.table,self.db))
         self.table.itemChanged.connect(self.on_item_changed)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.show_context_menu)
@@ -568,7 +626,9 @@ class InventoryTab(QWidget):
         pos_item=self._set_item(r, self.COL_POSITION, position, editable=False, tooltip=position_tip)
         if position_color:
             pos_item.setBackground(QBrush(QColor(position_color)))
-        self._set_item(r, self.COL_NAME, name)
+        name_item=self._set_item(r, self.COL_NAME, name)
+        name_item.setIcon(pyramid(next((label for label in reversed(sorted(POSITIONS,key=len)) if position.startswith(label)),None)))
+        name_item.setToolTip(position_tip or "Unknown position")
         self._set_item(r, self.COL_PRED, self._pred_text(pred if pred is not None else 100))
         self._set_item(r, self.COL_PRICE, self._float_text(price))
         self._set_item(r, self.COL_GRAM, self._float_text(gram))
@@ -601,8 +661,11 @@ class InventoryTab(QWidget):
                 if item:
                     font=item.font();font.setItalic(unknown);item.setFont(font)
         finally:self.table.blockSignals(old)
+        self._update_ladanon_row(row)
 
     def refresh(self):
+        from perfume_studio.services.ladanon_data import LadanonIndex
+        self._ladanon_index=LadanonIndex(self.db)
         self._loading = True
         self.table.blockSignals(True)
         try:
@@ -612,17 +675,19 @@ class InventoryTab(QWidget):
                                         FROM material_note_groups mng JOIN note_groups ng ON ng.id=mng.note_group_id
                                         ORDER BY ng.sort_order,ng.name COLLATE NOCASE"""):
                 group_map.setdefault(int(row['material_id']),[]).append(dict(row))
-            detail_pos={int(r['material_id']):r['note_position'] for r in self.db.query("SELECT material_id,note_position FROM material_details WHERE TRIM(COALESCE(note_position,''))<>''")}
+            detail_pos=effective_positions(self.db)
             for m in self.db.list_materials():
+                if m['accord_formula_id'] is not None:continue
                 price = m['purchase_price']
                 if price is None and float(m['unit_cost_per_g'] or 0) and float(m['stock_g'] or 0):
                     price = float(m['unit_cost_per_g']) * float(m['stock_g'])
                 groups=group_map.get(int(m['id']),[])
                 group=groups[0] if groups else None
-                position=(detail_pos.get(int(m['id']),'') or '').strip()
+                raw_position=(detail_pos.get(int(m['id']),'') or '').strip()
+                position='' if raw_position=='(none)' else raw_position
                 # Backward-compatible fallback for groups created in v0.9.8 where the
                 # position lived on the group instead of the material detail.
-                if not position and group:
+                if not raw_position and group:
                     position=(group.get('position') or '').strip()
                 group_name=(group.get('name') or '').strip() if group else ''
                 compact=' · '.join(x for x in (position,group_name) if x)
@@ -640,6 +705,62 @@ class InventoryTab(QWidget):
             self._dirty = False
         self.apply_filter()
         self.update_status()
+
+    def _update_ladanon_row(self,row):
+        if row<0 or row>=self.table.rowCount():return
+        cas=self.table.item(row,self.COL_CAS);name=self.table.item(row,self.COL_NAME);mid=self.table.item(row,self.COL_ID)
+        material_id=int(mid.text()) if mid and mid.text().isdigit() else None
+        state=self._ladanon_index.status(cas.text() if cas else '',name.text() if name else '',material_id)
+        old=self.table.blockSignals(True)
+        try:
+            self.table.removeCellWidget(row,self.COL_LADANON)
+            item=self._set_item(row,self.COL_LADANON,'',editable=False)
+            if state['state']=='complete':
+                item.setIcon(self.style().standardIcon(QStyle.SP_DialogApplyButton));item.setText('Imported');item.setTextAlignment(Qt.AlignCenter);item.setForeground(QColor('#59b586'))
+                claims=state['claims'];tip='Detailed Ladanon usage data imported.\n'
+                tip+='\n'.join(dict.fromkeys(str(c.get('source',''))+' ['+str(c.get('application_scope',''))+']' for c in claims))
+                tip+='\n'+('Middle 50% available.' if any(c.get('q1_pct') is not None and c.get('q3_pct') is not None for c in claims) else 'Middle 50% not provided.')
+                item.setToolTip(tip+'\nRight-click to enrich again.')
+            else:
+                button=QPushButton('Enrich Ladanon' if state['state']=='known' else 'Add Ladanon link')
+                button.setToolTip('Load, capture and import the page inside this app.' if state['state']=='known' else 'Paste a Ladanon material link; no matching detailed page is imported.')
+                index=QPersistentModelIndex(self.table.model().index(row,self.COL_LADANON))
+                button.clicked.connect(lambda checked=False,index=index:self.enrich_ladanon(index.row()) if index.isValid() else None)
+                self.table.setCellWidget(row,self.COL_LADANON,button)
+        finally:self.table.blockSignals(old)
+
+    def enrich_ladanon(self,row):
+        if row<0 or row>=self.table.rowCount():return
+        if not self.save_all(silent=True):
+            QMessageBox.information(self,'Ladanon','Finish editing the current inventory cell, then try again.');return
+        mid=self.table.item(row,self.COL_ID);name=self.table.item(row,self.COL_NAME);cas=self.table.item(row,self.COL_CAS)
+        if not mid or not mid.text().isdigit() or not name or not name.text().strip():return
+        from perfume_studio.services.ingredient_catalogue import cas_numbers
+        from perfume_studio.services.ladanon_data import material_url,LadanonIndex
+        state=self._ladanon_index.status(cas.text(),name.text(),int(mid.text()))
+        links=state['links'];known=False
+        if len(links)==1:url=links[0][0];known=True
+        elif links:
+            choices=[f'{label} - {url}' for url,label in links]+['Paste a different Ladanon link...']
+            choice,ok=QInputDialog.getItem(self,'Ladanon material','Choose the material page:',choices,0,False)
+            if not ok:return
+            index=choices.index(choice)
+            if index<len(links):url=links[index][0];known=True
+            else:links=[]
+        if not links:
+            url,ok=QInputDialog.getText(self,'Ladanon material','Paste the HTTPS Ladanon material link:')
+            if not ok or not url.strip():return
+        try:url=material_url(url)
+        except ValueError as error:QMessageBox.warning(self,'Ladanon',str(error));return
+        try:
+            from perfume_studio.ui.ladanon_import import LadanonImportDialog
+            dlg=LadanonImportDialog(self.db,int(mid.text()),name.text(),cas_numbers(cas.text()),url,self,known_link=known)
+            result=dlg.exec();dlg.deleteLater()
+            if result==QDialog.Accepted:
+                self._ladanon_index=LadanonIndex(self.db)
+                for index in range(self.table.rowCount()):self._update_ladanon_row(index)
+                self.notify_timer.start();self.update_status('Ladanon usage imported; temporary page deleted.')
+        except Exception as error:QMessageBox.warning(self,'Ladanon import',str(error))
 
     def _notify_materials_changed(self):
         if not self.changed_callback:
@@ -962,12 +1083,15 @@ class InventoryTab(QWidget):
                     and self.table.item(r, self.COL_NAME).text().strip()
                     and (not self.table.item(r, self.COL_CAS).text().strip() or self.table.item(r, self.COL_NAME).font().italic())]
         if not rows:
-            QMessageBox.information(self, 'Resolve Enrich Error', 'Select a material to recheck its CAS against the reference database.')
+            QMessageBox.information(self, 'Enrich CAS', 'Select a material to recheck its CAS against the reference database.')
             return
 
         # First retry all safe automatic resolvers. The dialog is only for genuinely
         # ambiguous/not-quite-matching rows.
-        auto_count = self.enrich_rows(rows, quiet=True, recheck=True)
+        # Existing identities are only replaced after an explicit choice.
+        manual_rows={r for r in rows if self.table.item(r,self.COL_CAS) and self.table.item(r,self.COL_CAS).text().strip()}
+        automatic_rows=[r for r in rows if r not in manual_rows]
+        auto_count = self.enrich_rows(automatic_rows, quiet=True, recheck=True)
         if auto_count:
             self._dirty=True
             self.schedule_autosave()
@@ -975,7 +1099,7 @@ class InventoryTab(QWidget):
         for r in rows:
             name_item = self.table.item(r, self.COL_NAME)
             cas_item = self.table.item(r, self.COL_CAS)
-            if name_item and name_item.text().strip() and r not in self._last_resolved_rows:
+            if name_item and name_item.text().strip() and (r in manual_rows or r not in self._last_resolved_rows):
                 unresolved.append({'table_row': r, 'name': name_item.text().strip()})
 
         if not unresolved:
@@ -1149,10 +1273,18 @@ class InventoryTab(QWidget):
     def show_context_menu(self, pos):
         idx=self.table.indexAt(pos)
         if not idx.isValid():return
-        row=idx.row();self.table.setCurrentCell(row,self.COL_NAME)
-        menu=QMenu(self);details=menu.addAction('Details')
+        row=idx.row()
+        if idx.column()==self.COL_SUPPLIER:
+            self.table.setCurrentCell(row,self.COL_SUPPLIER)
+            self.table.editItem(self.table.item(row,self.COL_SUPPLIER))
+            editor=self.table.findChild(SupplierCombo)
+            if editor is not None:editor.menu(editor.mapFromGlobal(self.table.viewport().mapToGlobal(pos)))
+            return
+        self.table.setCurrentCell(row,self.COL_NAME)
+        menu=QMenu(self);details=menu.addAction('Details');ladanon=menu.addAction('Enrich from Ladanon...')
         chosen=menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen==details:self.open_material_details(row)
+        elif chosen==ladanon:self.enrich_ladanon(row)
 
     def open_material_details(self,row):
         if row<0 or row>=self.table.rowCount():return
@@ -1191,7 +1323,9 @@ class InventoryTab(QWidget):
 class PasteFormulaDialog(QDialog):
     def __init__(self,parent=None,default_name='Pasted Formula'):
         super().__init__(parent)
-        self.setWindowTitle('Paste Formula')
+        accord=getattr(parent,'kind','formula')=='accord'
+        if accord and default_name=='Pasted Formula':default_name='Pasted Accord'
+        self.setWindowTitle('Paste Accord' if accord else 'Paste Formula')
         self.resize(720,560)
         lay=QVBoxLayout(self)
         name_row=QHBoxLayout();name_row.addWidget(QLabel('Formula name'))
@@ -1218,15 +1352,19 @@ class FormulatorTab(QWidget):
     SKIP_SENTINEL='__FORMULA_SKIP__'
     RED='#d32f2f';ORANGE='#ef6c00';GRAY='#757575'
 
-    def __init__(self, db, data_dir: Path):
+    def __init__(self, db, data_dir: Path, kind='formula'):
+        self.kind=kind
         super().__init__();self.db=db;self.data_dir=Path(data_dir);self._loading=False;self._recalculating=False
-        self.materials_changed_callback=None;self.formulas_changed_callback=None;self.active_formula_changed_callback=None
-        self._material_rows=self.db.list_materials();self._material_by_id={int(m["id"]):m for m in self._material_rows};self._saved_signature=None
+        self.materials_changed_callback=None;self.formulas_changed_callback=None;self.active_formula_changed_callback=None;self.converted_to_accord_callback=None
+        from perfume_studio.services.accords import editor_materials
+        self._positions=effective_positions(db)
+        self._suggestion_details=suggested_positions(db)
+        self._material_rows=editor_materials(self.db);self._material_by_id={int(m["id"]):m for m in self._material_rows};self._saved_signature=None
         lay=QVBoxLayout(self)
 
         self.library_folder=None
-        bar=QHBoxLayout();bar.addWidget(QLabel('Formula'))
-        self.formula=FormulaBrowser(db)
+        bar=QHBoxLayout();bar.addWidget(QLabel('Accord' if self.kind=='accord' else 'Formula'))
+        self.formula=FormulaBrowser(db,kind=self.kind)
         self.formula.aboutToChange.connect(lambda:self.save_formula(show_message=False))
         self.formula.currentIndexChanged.connect(self.load_formula)
         self.formula.libraryAction.connect(self.library_action)
@@ -1237,7 +1375,7 @@ class FormulatorTab(QWidget):
         self.loadpct=QDoubleSpinBox();self.loadpct.setRange(0,100);self.loadpct.setValue(20);self.loadpct.setSuffix(' %');self.loadpct.setDecimals(3)
         self.batch.valueChanged.connect(self.formula_changed);self.loadpct.valueChanged.connect(self.formula_changed)
         controls.addWidget(QLabel('Batch size'));controls.addWidget(self.batch);controls.addSpacing(20)
-        controls.addWidget(QLabel('Finished strength'));controls.addWidget(self.loadpct);controls.addStretch()
+        controls.addWidget(QLabel('Accord strength' if self.kind=='accord' else 'Finished strength'));controls.addWidget(self.loadpct);controls.addStretch()
         self.ingredient_summary=QLabel('0 ingredients | 0 parts');controls.addWidget(self.ingredient_summary);lay.addLayout(controls)
         summary=QHBoxLayout();self.weight_summary=QLabel('Weight before solvent: ?')
         self.current_strength=QLabel('Strength before solvent: ?');self.solvent_summary=QLabel('Solvent to add: ?');self.cost_summary=QLabel('Total cost: ?')
@@ -1270,6 +1408,9 @@ class FormulatorTab(QWidget):
         self.autosave_timer=QTimer(self);self.autosave_timer.setSingleShot(True);self.autosave_timer.setInterval(550)
         self.autosave_timer.timeout.connect(lambda:self.save_formula(show_message=False))
         for control in [self.batch,self.loadpct,self.batch.lineEdit(),self.loadpct.lineEdit()]:control.installEventFilter(self)
+        if self.kind=='accord':
+            self.loadpct.setValue(100);self.loadpct.setEnabled(False)
+            self.loadpct.setToolTip('Accords are premixed concentrates. Set the finished perfume strength in Formulator.')
         self.refresh_formulas()
         try:sync_all_formula_txt(self.db,self.data_dir)
         except Exception:pass
@@ -1340,7 +1481,9 @@ class FormulatorTab(QWidget):
 
     def _material_candidates(self,name):
         from perfume_studio.services.formula_io import match_imported_material
-        match=match_imported_material(self.db,name,materials=self._material_rows)
+        rows=self._material_rows
+        if self.kind=='accord':rows=[m for m in rows if self.formula.currentData() not in m.get('accord_dependencies',())]
+        match=match_imported_material(self.db,name,materials=rows)
         return [match.material] if match.material is not None else []
 
     def _best_material_for_typed_name(self,name):
@@ -1397,12 +1540,21 @@ class FormulatorTab(QWidget):
         original=str(combo.property('original_name') or '').strip()
         inferred=bool(selected is not None and original
                       and normalize_material_name(original)!=normalize_material_name(selected['name']))
+        combo.setProperty('inferred_match',inferred)
         font=combo.font();font.setItalic(inferred);combo.setFont(font)
         if combo.lineEdit():combo.lineEdit().setFont(font)
         combo.setProperty('match_tooltip',f'Approximate/substitute match: {original} ? {selected["name"]}. Review this selection.' if inferred else '')
         combo.setToolTip(combo.property('match_tooltip') or '')
         text=self._clean_combo_display_text(combo)
-        le=combo.lineEdit();old=le.blockSignals(True)
+        le=combo.lineEdit()
+        marker=getattr(le,'position_action',None)
+        if marker is None:
+            marker=le.addAction(pyramid(None),QLineEdit.LeadingPosition)
+            le.position_action=marker
+        position=self._positions.get(mid)
+        marker.setIcon(pyramid(position))
+        marker.setToolTip(self._suggestion_details.get(mid,(position,'Unknown position'))[1])
+        old=le.blockSignals(True)
         try:le.setText(text)
         finally:le.blockSignals(old)
 
@@ -1455,10 +1607,11 @@ class FormulatorTab(QWidget):
             combo.addItem('',None)
 
         for mat in self._material_rows:
+            if self.kind=='accord' and self.formula.currentData() in mat.get('accord_dependencies',()):continue
             opts=self._predilution_options(mat)
             for pct in opts:
                 # Each predilution is a separate manufacturing choice even when stored on one Inventory row.
-                combo.addItem(f'{pct:g}% {mat["name"]}',(int(mat['id']),float(pct)));idx=combo.count()-1
+                combo.addItem(f'{pct:g}% {"[Accord] " if mat.get("accord_formula_id") is not None else ""}{mat["name"]}',(int(mat['id']),float(pct)));idx=combo.count()-1
                 tip=f'Inventory stock: {pct:g}% {mat["name"]}'
                 if mat['supplier']:tip+=f" | {mat['supplier']}"
                 combo.setItemData(idx,tip,Qt.ToolTipRole)
@@ -1557,7 +1710,7 @@ class FormulatorTab(QWidget):
         if m is not None:
             conc=float(selected_pred) if selected_pred is not None else self._predilution_options(m)[0]
             if not original:original=m['name']
-            line=FormulaLine(int(m['id']),m['name'],parts,conc,float(m['unit_cost_per_g'] or 0),float(m['stock_g'] or 0),True,manual_override)
+            line=FormulaLine(int(m['id']),m['name'],parts,conc,float(m['unit_cost_per_g'] or 0),float(m['stock_g'] or 0),m.get('accord_available',True),manual_override)
             return {'row':r,'parts':parts,'material_id':int(m['id']),'material_name':m['name'],'original_name':original,'disabled':suppressed,'selected_predilution_pct':conc,'manual_override_pct':manual_override,'line':line}
         if not name:name=original
         if not name:return None
@@ -1623,9 +1776,13 @@ class FormulatorTab(QWidget):
     def current_lines(self):return [x[1] for x in self.current_row_lines()]
 
     def refresh_material_combos(self):
-        fresh=self.db.list_materials()
-        def choices(rows):return [(m['id'],m['name'],m['concentration_pct'],m['predilutions'],m['cas']) for m in rows]
-        changed=choices(fresh)!=choices(self._material_rows)
+        previous_positions=self._positions
+        self._positions=effective_positions(self.db)
+        self._suggestion_details=suggested_positions(self.db)
+        from perfume_studio.services.accords import editor_materials
+        fresh=editor_materials(self.db)
+        def choices(rows):return [(m['id'],m['name'],m['concentration_pct'],m['predilutions'],m['cas'],self.kind=='accord' and self.formula.currentData() in m.get('accord_dependencies',())) for m in rows]
+        changed=choices(fresh)!=choices(self._material_rows) or previous_positions!=self._positions
         self._material_rows=fresh;self._material_by_id={int(m['id']):m for m in fresh}
         if changed:
             for r in range(self.table.rowCount()):
@@ -1641,7 +1798,7 @@ class FormulatorTab(QWidget):
                 tuple((r['material_id'],r['material_name'],r['original_name'],r['disabled'],r.get('selected_predilution_pct'),r.get('manual_override_pct'),r['parts']) for r in records))
 
     def refresh_formulas(self,select_id=None):
-        self.formula.blockSignals(True);self.formula.clear();rows=self.db.query('SELECT * FROM formulas ORDER BY name COLLATE NOCASE')
+        self.formula.blockSignals(True);self.formula.clear();rows=self.db.query('SELECT * FROM formulas WHERE kind=? ORDER BY name COLLATE NOCASE',(self.kind,))
         for f in rows:self.formula.addItem(f['name'],f['id'])
         if select_id:
             i=self.formula.findData(select_id);self.formula.setCurrentIndex(i if i>=0 else 0)
@@ -1653,8 +1810,24 @@ class FormulatorTab(QWidget):
 
     def library_action(self,operation,identifier,folder_id):
         try:
+            if operation=='move':
+                existing=self.db.query('SELECT folder_id FROM formulas WHERE id=?',(identifier,))
+                if not existing or existing[0]['folder_id']==folder_id:return
+                if identifier==self.formula.currentData() and not self.save_formula(show_message=False):return
+                self.db.execute('UPDATE formulas SET folder_id=? WHERE id=?',(folder_id,identifier))
+                write_formula_txt(self.db,identifier,self.data_dir)
+                self.formula._update_text();return
+            if operation=='move_folder':
+                move_folder(self.db,self.data_dir,identifier,folder_id);self.formula._update_text();return
             self.save_formula(show_message=False)
             self.library_folder=folder_id
+            if operation=='convert_accord':
+                from perfume_studio.services.accords import convert_to_accord
+                active=self.formula.currentData()
+                convert_to_accord(self.db,identifier);write_formula_txt(self.db,identifier,self.data_dir)
+                self.refresh_formulas(active if active!=identifier else None)
+                if self.converted_to_accord_callback:self.converted_to_accord_callback(identifier)
+                return
             if operation in {'new_folder','rename_folder'}:
                 default=self.db.query('SELECT name FROM formula_folders WHERE id=?',(identifier,))[0]['name'] if operation=='rename_folder' else ''
                 name,ok=self._ask_name('Rename folder' if operation=='rename_folder' else 'New folder','Folder name',default)
@@ -1663,8 +1836,6 @@ class FormulatorTab(QWidget):
                 else:rename_folder(self.db,self.data_dir,identifier,name)
                 sync_all_formula_txt(self.db,self.data_dir)
                 self.formula._update_text();return
-            if operation=='move_folder':
-                move_folder(self.db,self.data_dir,identifier,folder_id);self.formula._update_text();return
             if operation=='remove_folder':
                 remove_empty_folder(self.db,self.data_dir,identifier);return
             if identifier is not None:
@@ -1674,12 +1845,9 @@ class FormulatorTab(QWidget):
             if operation=='paste':self.paste_formula();return
             if operation=='export':self.export_formula();return
             if operation=='remove':self.delete_formula();return
-            if operation=='move':
-                self.db.execute('UPDATE formulas SET folder_id=? WHERE id=?',(folder_id,identifier))
-                write_formula_txt(self.db,identifier,self.data_dir);self.refresh_formulas(identifier);return
             if operation in {'rename','copy'}:
                 original=self.db.query('SELECT name,folder_id FROM formulas WHERE id=?',(identifier,))[0]
-                name,ok=self._ask_name('Copy formula' if operation=='copy' else 'Rename formula','Formula name',original['name']+(' Copy' if operation=='copy' else ''))
+                name,ok=self._ask_name(('Copy ' if operation=='copy' else 'Rename ')+self.kind,self.kind.capitalize()+' name',original['name']+(' Copy' if operation=='copy' else ''))
                 if not ok:return
                 name=validate_name(name)
                 if operation=='copy':identifier=copy_formula(self.db,identifier,name,original['folder_id'])
@@ -1734,40 +1902,69 @@ class FormulatorTab(QWidget):
         self.recalc();self.autosave_timer.stop();self.save_formula(show_message=False)
 
     def _backup_existing_title(self,name):
-        rows=self.db.query('SELECT id FROM formulas WHERE name=?',(name,))
+        rows=self.db.query('SELECT id FROM formulas WHERE name=? AND kind=?',(name,self.kind))
         if not rows:return None
         fid=int(rows[0]['id']);backup_formula_txt(self.db,fid,self.data_dir);return fid
 
     def new_formula(self,folder_id=None):
-        name,ok=self._ask_name('New formula','Formula name')
+        name,ok=self._ask_name('New accord' if self.kind=='accord' else 'New formula','Accord name' if self.kind=='accord' else 'Formula name')
         if not (ok and name):return
         try:
             name=validate_name(name)
-            fid=self.db.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes,folder_id) VALUES(?,?,?,?,?,?)',(name,100,20,'4','',folder_id))
+            fid=self.db.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes,folder_id,kind) VALUES(?,?,?,?,?,?,?)',(name,100,100 if self.kind=='accord' else 20,'4','',folder_id,self.kind))
             write_formula_txt(self.db,fid,self.data_dir)
             self.refresh_formulas(fid);self.formulas_changed_callback and self.formulas_changed_callback()
         except Exception as exc:QMessageBox.warning(self,'Create formula',str(exc))
 
     def import_formula(self):
-        path,_=QFileDialog.getOpenFileName(self,'Import Formula','',
-            'Formula files (*.xml *.pdf *.csv *.tsv *.txt *.xlsx *.xlsm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All files (*.*)')
-        if not path:return
+        from perfume_studio.ui.import_box import ImportBox
+        box=ImportBox(self)
+        if box.exec()!=QDialog.Accepted:return
         try:
             from perfume_studio.services.ocr_review import IMAGE_EXTENSIONS
             from perfume_studio.ui.ocr_import import OCRImportDialog
-            if Path(path).suffix.lower() in IMAGE_EXTENSIONS:
-                review=OCRImportDialog(path,self)
-                if review.exec()!=QDialog.Accepted:return
-                formulas=[review.formula]
-            else:
-                formulas=import_formula_file(path)
-                if Path(path).suffix.lower()=='.pdf':
-                    reviewed=[]
-                    for formula in formulas:
-                        review=OCRImportDialog(path,self,draft=formula,raw_text='Embedded text / table extraction; check the source PDF.')
-                        if review.exec()!=QDialog.Accepted:return
-                        reviewed.append(review.formula)
-                    formulas=reviewed
+            formulas=[]
+            inputs=[box.entries.item(i).data(Qt.UserRole) for i in range(box.entries.count())]
+            if box.combine.isChecked() and len(inputs)>1 and all(k=='file' and Path(p).suffix.lower() in IMAGE_EXTENSIONS for k,p in inputs):
+                from PIL import Image,ImageOps
+                pages=[]
+                for _,path in inputs:
+                    with Image.open(path) as page:pages.append(ImageOps.exif_transpose(page).convert('RGB'))
+                sheet=Image.new('RGB',(max(page.width for page in pages),sum(page.height for page in pages)),'white')
+                y=0
+                for page in pages:
+                    sheet.paste(page,(0,y))
+                    y+=page.height
+                path=str(Path(box.temp.name)/'Combined pages.png')
+                sheet.save(path)
+                inputs=[('file',path)]
+            for kind,path in inputs:
+                if kind=='text':
+                    draft=parse_pasted_formula_text(path,'Imported Formula')
+                    review=OCRImportDialog(parent=self,draft=draft,raw_text=path)
+                    if review.exec()!=QDialog.Accepted:return
+                    formulas.append(review.formula)
+                    continue
+                if Path(path).suffix.lower() in IMAGE_EXTENSIONS:
+                    review=OCRImportDialog(path,self)
+                    if review.exec()!=QDialog.Accepted:return
+                    formulas.append(review.formula)
+                else:
+                    batch=import_formula_file(path)
+                    if Path(path).suffix.lower()=='.pdf':
+                        reviewed=[]
+                        for formula in batch:
+                            review=OCRImportDialog(path,self,draft=formula,raw_text='Embedded text / table extraction; check the source PDF.')
+                            if review.exec()!=QDialog.Accepted:return
+                            reviewed.append(review.formula)
+                        batch=reviewed
+                    formulas.extend(batch)
+            if box.combine.isChecked() and len(formulas)>1:
+                first,*rest=formulas
+                for following in rest:
+                    first.rows.extend(following.rows)
+                    first.warnings.extend(following.warnings)
+                formulas=[first]
             if not formulas:raise ValueError('No usable formula rows were detected.')
             if not self._match_imported_materials(formulas):return
             backed=set()
@@ -1775,7 +1972,7 @@ class FormulatorTab(QWidget):
                 title=(f.name or 'Imported Formula').strip() or 'Imported Formula'
                 if title not in backed:
                     self._backup_existing_title(title);backed.add(title)
-            result=store_imported_formulas(self.db,formulas,create_missing_materials=False,overwrite_existing=True);ids=result.get('formula_ids') or []
+            result=store_imported_formulas(self.db,formulas,create_missing_materials=False,overwrite_existing=True,kind=self.kind);ids=result.get('formula_ids') or []
             for fid in ids:
                 if self.library_folder is not None and self.db.query('SELECT name FROM formulas WHERE id=?',(fid,))[0]['name'] not in result.get('overwritten',[]):
                     self.db.execute('UPDATE formulas SET folder_id=? WHERE id=?',(self.library_folder,fid))
@@ -1796,7 +1993,7 @@ class FormulatorTab(QWidget):
             imported=parse_pasted_formula_text(dlg.text.toPlainText(),dlg.name.text())
             if not self._match_imported_materials([imported]):return
             self._backup_existing_title(imported.name)
-            result=store_imported_formulas(self.db,[imported],create_missing_materials=False,overwrite_existing=True);ids=result.get('formula_ids') or []
+            result=store_imported_formulas(self.db,[imported],create_missing_materials=False,overwrite_existing=True,kind=self.kind);ids=result.get('formula_ids') or []
             for fid in ids:
                 if self.library_folder is not None and self.db.query('SELECT name FROM formulas WHERE id=?',(fid,))[0]['name'] not in result.get('overwritten',[]):
                     self.db.execute('UPDATE formulas SET folder_id=? WHERE id=?',(self.library_folder,fid))
@@ -1830,7 +2027,9 @@ class FormulatorTab(QWidget):
 
     def delete_formula(self):
         fid=self.formula.currentData();title=self.formula.currentText().strip()
-        if fid and QMessageBox.question(self,'Delete','Delete this formula?')==QMessageBox.Yes:
+        if fid and self.kind=='accord' and self.db.query('SELECT fi.id FROM formula_items fi JOIN materials m ON m.id=fi.material_id WHERE m.accord_formula_id=? LIMIT 1',(fid,)):
+            QMessageBox.warning(self,'Accord in use','Remove this accord from the recipes using it before deleting it.');return
+        if fid and QMessageBox.question(self,'Delete',f'Delete this {self.kind}?')==QMessageBox.Yes:
             backup_formula_txt(self.db,fid,self.data_dir)
             remove_managed_formula_file(self.db,fid,self.data_dir)
             self.db.execute('DELETE FROM formulas WHERE id=?',(fid,));self.refresh_formulas();self.formulas_changed_callback and self.formulas_changed_callback()
@@ -1937,7 +2136,9 @@ class FormulatorTab(QWidget):
 
     def _clear_row_style(self,r):
         combo=self.table.cellWidget(r,self.COL_MATERIAL)
-        if isinstance(combo,QComboBox):combo.setStyleSheet('');combo.setToolTip(combo.property('match_tooltip') or '')
+        if isinstance(combo,QComboBox):
+            combo.setStyleSheet('QComboBox, QLineEdit { font-style: italic; }' if combo.property('inferred_match') else '')
+            combo.ensurePolished();combo.setToolTip(combo.property('match_tooltip') or '')
         for c in range(1,len(self.HEADERS)):
             item=self.table.item(r,c)
             if item:
@@ -1948,7 +2149,9 @@ class FormulatorTab(QWidget):
         combo=self.table.cellWidget(r,self.COL_MATERIAL)
         if isinstance(combo,QComboBox):
             background=f'background: {self.palette().color(QPalette.AlternateBase).name()};' if color==self.GRAY else ''
-            combo.setStyleSheet(f'QComboBox {{ color: {color}; font-weight: 600; {background} }}')
+            italic='italic' if combo.property('inferred_match') else 'normal'
+            combo.setStyleSheet(f'QComboBox {{ color: {color}; font-weight: 600; font-style: {italic}; {background} }} QLineEdit {{ font-style: {italic}; }}')
+            combo.ensurePolished()
             if tooltip:combo.setToolTip('\n'.join(x for x in [combo.property('match_tooltip'),tooltip] if x))
         for c in range(1,len(self.HEADERS)):
             item=self.table.item(r,c)
@@ -2028,6 +2231,9 @@ class FormulatorTab(QWidget):
         records=[rec for _old_index,rec in records]
         normalized=normalize_values_to_1000([x['parts'] for x in records]) if records else []
         try:
+            if self.kind=='accord':
+                from perfume_studio.services.accords import validate_accord_links
+                validate_accord_links(self.db,fid,[rec['material_id'] for rec in records if not rec['disabled']])
             self.db.execute('UPDATE formulas SET batch_g=?,fragrance_load_pct=?,ifra_category=?,notes=? WHERE id=?',(self.batch.value(),self.loadpct.value(),'4',self.formula_note.text().strip(),fid))
             with self.db.connect() as conn:
                 conn.execute('DELETE FROM formula_items WHERE formula_id=?',(fid,))
@@ -2036,6 +2242,9 @@ class FormulatorTab(QWidget):
                                     VALUES(?,?,?,?,?,?,?,?,?)""",
                                  (fid,rec['material_id'],rec['material_name'],rec['original_name'] or rec['material_name'],1 if rec['disabled'] else 0,rec.get('selected_predilution_pct'),rec.get('manual_override_pct'),parts,order))
             write_formula_txt(self.db,int(fid),self.data_dir)
+            if self.kind=='accord':
+                from perfume_studio.services.accords import sync_accord_materials
+                sync_accord_materials(self.db)
             old_loading=self._loading;old_block=self.table.blockSignals(True);self._loading=True
             try:
                 for rec,value in zip(records,normalized):
@@ -2140,9 +2349,8 @@ class IFRATab(QWidget):
                         item=self.table.item(r,c)
                         if item:item.setBackground(QBrush(QColor('#ffebee')))
 
-            unresolved=self.db.query("""SELECT COUNT(*) n FROM formula_items fi LEFT JOIN materials m ON m.id=fi.material_id
-                                        WHERE fi.formula_id=? AND COALESCE(fi.disabled,0)=0
-                                          AND (fi.material_id IS NULL OR TRIM(COALESCE(m.cas,''))='')""",(fid,))[0]['n']
+            from perfume_studio.services.accords import unresolved_constituents
+            unresolved=len(unresolved_constituents(self.db,fid))
             detail=f'Active batch {batch_g:g} g at {strength:g}% finished strength. Results are sorted by percentage of the Category 4 limit used.'
             if bad:detail+=f' {bad} substance(s) exceed the limit; Excess (mg) is the excess restricted-substance mass in this finished batch.'
             if unresolved:detail+=f' {unresolved} active formula row(s) cannot be fully checked because Inventory/CAS identity is unresolved.'
@@ -2204,25 +2412,53 @@ class MainWindow(QMainWindow):
         root=QWidget();layout=QVBoxLayout(root);layout.setContentsMargins(16,14,16,14);layout.setSpacing(14)
         tabs=QTabWidget();self.tabs=tabs;layout.addWidget(tabs);self.setCentralWidget(root)
         self.formulator=FormulatorTab(db,data_dir);self.inventory=InventoryTab(db,self.materials_changed);self.ifra=IFRATab(db,self.formulator,data_dir,self.inventory.ifra_data_changed)
-        self.settings=SettingsTab(db,self.formulator.recalc)
+        self.accords=FormulatorTab(db,data_dir,kind='accord');self._syncing_accords=False
+        self.settings=SettingsTab(db,self._settings_changed)
         self._ifra_dirty=True
         self._ifra_timer=QTimer(self);self._ifra_timer.setSingleShot(True);self._ifra_timer.setInterval(120);self._ifra_timer.timeout.connect(self._update_ifra)
         self.formulator.materials_changed_callback=self.inventory.refresh
         self.formulator.formulas_changed_callback=self._queue_ifra
         self.formulator.active_formula_changed_callback=self._queue_ifra
-        tabs.addTab(self.formulator,'Formulator');tabs.addTab(self.ifra,'IFRA');tabs.addTab(self.inventory,'Inventory');tabs.addTab(self.settings,'Settings')
+        self.formulator.converted_to_accord_callback=self._converted_to_accord
+        self.accords.formulas_changed_callback=self._accords_changed
+        self.accords.active_formula_changed_callback=self._accords_changed
+        self.analysis=AnalysisTab(db,self.formulator)
+        tabs.addTab(self.formulator,'Formulator');tabs.addTab(self.analysis,'Analysis');tabs.addTab(self.ifra,'IFRA');tabs.addTab(self.inventory,'Inventory');tabs.addTab(self.accords,'Accord');tabs.addTab(self.settings,'Settings')
         from perfume_studio.ui.ingredient_database import IngredientDatabaseTab
         self.reference_dialog=QDialog(self);self.reference_dialog.setWindowTitle('Ingredient DB');self.reference_dialog.resize(1350,750)
         reference_layout=QVBoxLayout(self.reference_dialog)
         self.ingredient_database=IngredientDatabaseTab(db);reference_layout.addWidget(self.ingredient_database)
         self.settings.open_database.connect(self.show_database)
         tabs.currentChanged.connect(self._tab_changed)
+        self._previous_tab=tabs.currentWidget()
         self._stock_names=[(m['id'],m['name']) for m in self.formulator._material_rows]
         from perfume_studio.ui.theme import apply_theme
         apply_theme(QApplication.instance(),dark=self.settings.dark_mode.isChecked())
 
     def show_database(self):
         self.ingredient_database.refresh();self.reference_dialog.show();self.reference_dialog.raise_();self.reference_dialog.activateWindow()
+
+    def _settings_changed(self):
+        self.formulator.recalc();self.accords.recalc()
+
+    def _converted_to_accord(self,identifier):
+        self.accords.save_formula(show_message=False)
+        self._accords_changed();self.accords.refresh_formulas(identifier)
+        self.tabs.setCurrentWidget(self.accords)
+
+    def _accords_changed(self):
+        if self._syncing_accords:return
+        self._syncing_accords=True
+        try:
+            old_names=dict(getattr(self,'_stock_names',[]))
+            self.formulator.refresh_material_combos();self.accords.refresh_material_combos()
+            names=[(m['id'],m['name']) for m in self.formulator._material_rows]
+            changed=[mid for mid,name in names if mid in old_names and old_names[mid]!=name]
+            for mid in changed:
+                for row in self.db.query('SELECT DISTINCT formula_id FROM formula_items WHERE material_id=?',(mid,)):
+                    write_formula_txt(self.db,row['formula_id'],self.data_dir)
+            self._stock_names=names;self._queue_ifra()
+        finally:self._syncing_accords=False
 
     def _queue_ifra(self):
         self._ifra_dirty=True
@@ -2233,11 +2469,17 @@ class MainWindow(QMainWindow):
             self._ifra_dirty=False;self.ifra.refresh()
 
     def _tab_changed(self,index):
+        previous=self._previous_tab;self._previous_tab=self.tabs.widget(index)
+        if previous in (self.formulator,self.accords) and previous is not self._previous_tab:
+            previous.autosave_timer.stop();previous.save_formula(show_message=False)
+        if self._previous_tab in (self.formulator,self.accords):self._previous_tab.formula._update_text()
+        if self.tabs.widget(index) is self.analysis:self.analysis.refresh()
         if self.tabs.widget(index) is self.ifra:
             self.formulator.save_formula(show_message=False);self._ifra_timer.stop();self._ifra_dirty=True;self._update_ifra()
 
     def materials_changed(self):
         self.formulator.refresh_material_combos()
+        self.accords.refresh_material_combos()
         self.formulator.save_formula(show_message=False)
         names=[(m['id'],m['name']) for m in self.formulator._material_rows]
         if names!=self._stock_names:sync_all_formula_txt(self.db,self.data_dir)

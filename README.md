@@ -2,6 +2,18 @@
 
 ## Formula library and manufacturing workflow
 
+The **Accord** tab sits between Inventory and Settings and lists only accord
+recipes. It uses the same 1000-part editor and folder browser. Right-click a
+formula in the Formulator library and choose **Convert to accord** to move it
+into this library without losing its ingredients or notes. Accords appear as
+`[Accord]` choices in ingredient dropdowns and are treated as premixed 100%
+concentrates. Their price comes from their components; IFRA calculations expand
+the recipe into its constituent materials at the amount used in the perfume.
+Nested accords are supported; circular recipes are prevented. Edit an accord to
+update its cost and composition wherever it is used. No single CAS is assigned
+to a custom accord. Accord recipes are managed in Accord, rather than as editable
+raw-material rows in Inventory.
+
 Formula imports and pasted recipes match ingredients by **CAS first**: use a CAS
 in the input, or resolve the name against the reference database, then match exact
 CAS tokens in Inventory. If there is no stock CAS match, normalized/approximate

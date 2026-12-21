@@ -91,7 +91,8 @@ def test_cancel_match_before_backup_or_database_import(tmp_path,monkeypatch):
     db=Database(tmp_path/'cancel.sqlite');db.execute("INSERT INTO formulas(name) VALUES('Existing')")
     p=tmp_path/'recipe.txt';p.write_text('100 - Unknown ingredient',encoding='utf-8')
     tab=FormulatorTab(db,tmp_path)
-    monkeypatch.setattr(QFileDialog,'getOpenFileName',lambda *args:(str(p),''))
+    from perfume_studio.ui.import_box import ImportBox
+    monkeypatch.setattr(ImportBox,'exec',lambda box: (box.add(str(p)),1)[1])
     class Cancel:
         def __init__(self,*args):pass
         def exec(self):return QDialog.Rejected

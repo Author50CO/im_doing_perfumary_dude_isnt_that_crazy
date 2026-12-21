@@ -20,7 +20,11 @@ def read_image_draft(path):
     for item in result.rows:
         parsed=parse_inventory_line(item['name'])
         absolute=item.get('percent_abs');relative=item.get('percent_rel')
-        value=absolute if absolute is not None else relative if relative is not None else item.get('weight')
+        # The Formulair weight column is the weighed stock, including diluent.
+        # Keeping that basis lets the existing normalizer apply concentration once.
+        form_layout='% rel' in result.text.lower() and '% abs' in result.text.lower()
+        if form_layout and 'solvent' in item['name'].lower():continue
+        value=item.get('weight') if form_layout else absolute if absolute is not None else relative if relative is not None else item.get('weight')
         if value is None:continue
         rows.append(ImportedFormulaRow(parsed.name,value,item.get('predilution_pct') or parsed.predilution_pct,
                                        parsed.solvent,item.get('cas') or parsed.cas))
@@ -42,6 +46,7 @@ def parse_review_txt(text,template,name=None):
     except StopIteration:raise ValueError('The normalized TXT is empty.')
     if [x.strip() for x in headers]!=HEADERS:
         raise ValueError('Keep the four tab-separated headings: Ingredient, Amount, Stock %, CAS.')
+    sources={row.name:row for row in template.rows}
     rows=[]
     for line,values in enumerate(reader,2):
         if not any(x.strip() for x in values):continue
@@ -53,7 +58,11 @@ def parse_review_txt(text,template,name=None):
         if not math.isfinite(value) or value<=0:raise ValueError(f'Line {line}: amount must be a finite, positive number. Remove unused rows.')
         if not math.isfinite(pct) or not 0<pct<=100:raise ValueError(f'Line {line}: stock % must be greater than 0 and at most 100.')
         parsed=parse_inventory_line(ingredient)
-        rows.append(ImportedFormulaRow(parsed.name,value,pct,parsed.solvent,cas or parsed.cas))
+        original=sources.get(ingredient)
+        if original:
+            rows.append(replace(original,name=parsed.name,raw_value=value,predilution_pct=pct,cas=cas or parsed.cas))
+        else:
+            rows.append(ImportedFormulaRow(parsed.name,value,pct,parsed.solvent,cas or parsed.cas))
     if not rows or not any(row.raw_value>0 for row in rows):raise ValueError('Enter at least one ingredient with a positive amount.')
     if not math.isfinite(sum(row.raw_value for row in rows)):raise ValueError('The amount total is too large.')
     title=(name if name is not None else template.name).strip()

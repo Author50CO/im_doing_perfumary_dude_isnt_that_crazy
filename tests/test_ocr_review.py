@@ -52,7 +52,8 @@ def test_cancel_image_review_does_not_backup_or_import(tmp_path,monkeypatch):
     from perfume_studio.ui.main_window import FormulatorTab
     db=Database(tmp_path/'cancel.sqlite');db.execute("INSERT INTO formulas(name) VALUES('Existing')")
     tab=FormulatorTab(db,tmp_path)
-    monkeypatch.setattr(QFileDialog,'getOpenFileName',lambda *args:('screenshot.png',''))
+    from perfume_studio.ui.import_box import ImportBox
+    monkeypatch.setattr(ImportBox,'exec',lambda box: (box.add('screenshot.png'),1)[1])
     class CancelReview:
         def __init__(self,*args,**kwargs):pass
         def exec(self):return QDialog.Rejected

@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS material_details (
 );
 
 
+CREATE TABLE IF NOT EXISTS usage_overrides (
+    usage_key TEXT PRIMARY KEY,
+    values_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS note_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -248,6 +253,12 @@ class Database:
                 if col not in detail_columns:
                     conn.execute(f'ALTER TABLE material_details ADD COLUMN {col} {decl}')
             alias_columns = {row['name'] for row in conn.execute('PRAGMA table_info(material_aliases)').fetchall()}
+            formula_columns={row['name'] for row in conn.execute('PRAGMA table_info(formulas)')}
+            if 'kind' not in formula_columns:conn.execute("ALTER TABLE formulas ADD COLUMN kind TEXT NOT NULL DEFAULT 'formula'")
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_formulas_library ON formulas(kind,folder_id,name COLLATE NOCASE)')
+            material_columns={row['name'] for row in conn.execute('PRAGMA table_info(materials)')}
+            if 'accord_formula_id' not in material_columns:conn.execute('ALTER TABLE materials ADD COLUMN accord_formula_id INTEGER REFERENCES formulas(id) ON DELETE CASCADE')
+            conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_accord ON materials(accord_formula_id) WHERE accord_formula_id IS NOT NULL')
             if 'confidence' not in alias_columns:
                 conn.execute('ALTER TABLE material_aliases ADD COLUMN confidence REAL NOT NULL DEFAULT 1.0')
             if 'notes' not in alias_columns:

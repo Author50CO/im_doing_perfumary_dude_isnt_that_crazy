@@ -88,7 +88,7 @@ class OCRImportDialog(QDialog):
         for position in [first,first+100,first+200]:
             tab=QTextOption.Tab();tab.position=position;tab.type=QTextOption.LeftTab;tabs.append(tab)
         option.setTabs(tabs);self.text.document().setDefaultTextOption(option)
-        active=[row.raw_value*row.predilution_pct/100 for row in formula.rows]
+        active=[row.raw_value if row.source_is_active else row.raw_value*row.predilution_pct/100 for row in formula.rows]
         parts=normalize_values_to_1000(active)
         self.table.setRowCount(len(formula.rows))
         for i,(row,part) in enumerate(zip(formula.rows,parts)):

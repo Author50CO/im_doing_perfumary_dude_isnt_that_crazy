@@ -56,12 +56,8 @@ def formula_exposures(db, formula_id: int):
     if not frows:
         raise ValueError('Formula not found')
     formula = frows[0]
-    items = db.query('''SELECT fi.parts, fi.material_name AS formula_material_name, m.* FROM formula_items fi
-                        LEFT JOIN materials m ON m.id=fi.material_id
-                        WHERE fi.formula_id=? AND COALESCE(fi.disabled,0)=0 ORDER BY fi.sort_order, fi.id''', (formula_id,))
-    total = sum(max(0.0, float(x['parts'] or 0)) for x in items)
-    if total <= 0:
-        return formula, []
+    from perfume_studio.services.accords import flatten_recipe
+    items=flatten_recipe(db,formula_id)
     fragrance_load = float(formula['fragrance_load_pct'] or 0) / 100.0
     exposures: dict[str, Exposure] = {}
 
@@ -74,18 +70,15 @@ def formula_exposures(db, formula_id: int):
         exposures[cas].finished_product_pct += pct
         exposures[cas].sources.append(source)
 
-    for item in items:
-        # Unmatched formula rows are preserved for composition, so they stay in the denominator but
-        # cannot be evaluated until the user links them to Inventory/CAS data.
-        if item['id'] is None:
-            continue
-        item_formula_pct = float(item['parts'] or 0) / total * 100.0
-        resolved, active_fraction = _resolved_material(db, item)
-        active_finished_pct = item_formula_pct * fragrance_load * active_fraction
+    for leaf in items:
+        if leaf.material is None:continue
+        item=leaf.material
+        resolved, active_fraction = _resolved_material(db,item)
+        active_finished_pct=leaf.fraction*100.0*fragrance_load*active_fraction
         material_cas = split_cas(resolved['cas'])
         # Direct ingredient exposure.
         for cas in material_cas:
-            add(cas, resolved['name'], active_finished_pct, item['formula_material_name'] or item['name'])
+            add(cas, resolved['name'], active_finished_pct, leaf.source)
 
         # Natural contributions: match any principal/other CAS in the official annex.
         matched_ncs = []
@@ -100,7 +93,7 @@ def formula_exposures(db, formula_id: int):
             seen.add(key)
             constituent_pct = active_finished_pct * float(ncs['concentration_pct']) / 100.0
             add(str(ncs['constituent_cas']), str(ncs['constituent_name']), constituent_pct,
-                f"{item['formula_material_name'] or item['name']} → {ncs['constituent_name']} ({ncs['concentration_pct']}%)")
+                f"{leaf.source} → {ncs['constituent_name']} ({ncs['concentration_pct']}%)")
     return formula, list(exposures.values())
 
 

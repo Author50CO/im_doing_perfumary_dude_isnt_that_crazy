@@ -254,6 +254,16 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
     if re.match(r'^\s*total\b', joined, re.I):
         return None
 
+    # Headerless supplier tables use amount | product | optional CAS.
+    leading=_number(words[0].text)
+    if leading is not None and len(words)>1 and leading>0:
+        tokens=[clean_token(word.text) for word in words[1:]]
+        cas=next((token for token in tokens if CAS_RE.fullmatch(token)),'')
+        label=' '.join(token for token in tokens if token!=cas).strip()
+        if re.search('[A-Za-z]',label) and label.lower()!='total':
+            return {'name':label,'cas':cas,'weight':leading,'predilution_pct':None,
+                    'percent_rel':None,'percent_abs':None}
+
     # A number followed by more name words belongs to the material label.
     # e.g. Iso E Super 100, or Amber 23 Special, before the amount columns.
     label_end=max((i for i,w in enumerate(words)
@@ -287,6 +297,7 @@ def parse_word_row(row: list[OCRWord]) -> dict | None:
     numeric.sort(key=lambda x:x[0]); vals=[x[1] for x in numeric]
     weight=pct_rel=pct_abs=None; predilution_pct=None
     if len(vals)>=3:
+        if len(vals)>=4 and "%" in numeric[-4][2] and 0<vals[-4]<=100:predilution_pct=vals[-4]
         weight=vals[-3]; pct_rel=vals[-2] if 0<=vals[-2]<=100 else None; pct_abs=vals[-1] if 0<=vals[-1]<=100 else None
     elif len(vals)==2:
         first_text=numeric[-2][2]; second_text=numeric[-1][2]

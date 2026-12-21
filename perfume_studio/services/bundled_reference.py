@@ -138,7 +138,7 @@ def enrich_existing_inventory_db(db) -> dict:
     from perfume_studio.services.transparency_lookup import resolve_local_identity
     from perfume_studio.services.inventory_enrichment import build_ifra_name_index, enrich_name_from_ifra
 
-    rows = db.query("SELECT id,name FROM materials WHERE cas IS NULL OR TRIM(cas)='' ORDER BY id")
+    rows = db.query("SELECT id,name FROM materials WHERE accord_formula_id IS NULL AND (cas IS NULL OR TRIM(cas)='') ORDER BY id")
     if not rows:
         return {'resolved': 0, 'unresolved': 0}
     index = build_ifra_name_index(db)

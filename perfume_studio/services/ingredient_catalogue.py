@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS catalogue_meta (key TEXT PRIMARY KEY, value TEXT NOT 
 
 
 def normalize_alias(value: str) -> str:
+    # Compatibility normalization expands trademark symbols into letters (TM/SM).
+    # Remove those symbols first, and retain meaningful Greek isomer names.
+    value=(value or '').translate(str.maketrans({'\u2122':'','\u00ae':'','\u2120':'',
+        '\u03b1':'alpha','\u03b2':'beta','\u03b3':'gamma','\u03b4':'delta'}))
     value=unicodedata.normalize('NFKD',re.sub('[™®©]','',value or '')).casefold()
     value=''.join(c for c in value if not unicodedata.combining(c))
     return ' '.join(re.sub(r'[^a-z0-9]+',' ',value).split())
@@ -47,6 +51,8 @@ def normalize_alias(value: str) -> str:
 
 def cas_numbers(value: str) -> list[str]:
     """Canonicalize padded manufacturer CAS numbers and reject bad checksums."""
+    value=unicodedata.normalize('NFKC',str(value or '')).translate(str.maketrans({c:'-' for c in '\u2010\u2011\u2012\u2013\u2014\u2212\ufe63\uff0d'}))
+    value=re.sub(r'\s*-\s*','-',value)
     out=[]
     for first,middle,check in re.findall(r'(?<!\d)(\d{2,10})-(\d{2})-(\d)(?!\d)',str(value or '')):
         first=str(int(first))
@@ -132,7 +138,10 @@ def install_catalogue(db, path: str | Path) -> dict:
         with db.connect() as conn:
             ensure_schema(conn)
             old=conn.execute("SELECT value FROM catalogue_meta WHERE key='version'").fetchone()
-            if old and old[0]==version:return {'installed':0,'version':version}
+            from perfume_studio.services.reference_enrichment import sync_reference_enrichment
+            if old and old[0]==version:
+                enrichment=sync_reference_enrichment(conn,reference,version)
+                return {'installed':0,'version':version,'enrichment':enrichment}
             # Only catalogue tables are replaced. Inventory and user aliases are untouched.
             for table in ['catalogue_identifiers','catalogue_aliases','catalogue_products','catalogue_sources','catalogue_meta']:
                 conn.execute(f'DELETE FROM {table}')
@@ -143,6 +152,7 @@ def install_catalogue(db, path: str | Path) -> dict:
             if reference.execute("SELECT 1 FROM sqlite_master WHERE name='ifra_standards'").fetchone():
                 from perfume_studio.services.unified_reference import copy_regulatory_reference
                 copy_regulatory_reference(conn,reference,preserve_existing=True)
+            enrichment=sync_reference_enrichment(conn,reference,version)
             count=conn.execute('SELECT count(*) FROM catalogue_products').fetchone()[0]
-        return {'installed':count,'version':version}
+        return {'installed':count,'version':version,'enrichment':enrichment}
     finally:reference.close()

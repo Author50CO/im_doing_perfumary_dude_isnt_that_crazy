@@ -1,34 +1,95 @@
 {
   "built_at": "2026-12-10T06:09:06+00:00",
-  "products": 5066,
-  "aliases": 19625,
-  "distinct_cas": 1592,
-  "products_with_cas": 3165,
+  "report_generated_at": "2026-12-21T08:29:35.624656+00:00",
+  "products": 6689,
+  "aliases": 43242,
+  "distinct_cas": 1751,
+  "products_with_cas": 5713,
   "by_source": {
     "Bundled identity snapshot": 211,
-    "Fraterworks": 1384,
+    "Fraterworks": 1380,
     "Givaudan": 157,
+    "IFF": 69,
     "IFRA NCS 51": 302,
     "IFRA Standards 51": 263,
     "Perfumer's Apprentice": 1214,
     "PerfumersWorld": 583,
     "PubChem": 185,
+    "Reference: aac-europe.com": 1,
+    "Reference: avenalab.com": 1,
+    "Reference: bedoukian.com": 1,
+    "Reference: cdn.awsli.com.br": 1,
+    "Reference: dantenatural.com": 1,
+    "Reference: darrenalan.com": 1,
+    "Reference: destilariabauru.com.br": 1,
+    "Reference: diazilla.com": 1,
+    "Reference: directpcw.com": 1,
+    "Reference: docs.edenbotanicals.com": 2,
+    "Reference: esperis.it": 1,
+    "Reference: exaflor.co": 3,
+    "Reference: files.cercomp.ufg.br": 1,
+    "Reference: iff.com": 2,
+    "Reference: img.perfumerflavorist.com": 1,
+    "Reference: jcbuck.co.uk": 13,
+    "Reference: lobachemie.com": 3,
+    "Reference: lookchem.com": 1,
+    "Reference: madarcorporation.com": 2,
+    "Reference: manuals.plus": 1,
+    "Reference: midsis.rempec.org": 1,
+    "Reference: parchem.com": 3,
+    "Reference: perflavory.com": 1,
+    "Reference: perfumiarz.com": 1,
+    "Reference: theworldguide.org": 1,
+    "Reference: ventos.com": 7,
+    "Reference: vigon.com": 1,
+    "Reference: vossenbio.com": 1,
     "Symrise": 211,
     "Synarome": 118,
+    "The Good Scents Company": 1503,
     "dsm-firmenich": 438
   },
   "with_cas_by_source": {
     "Bundled identity snapshot": 211,
-    "Fraterworks": 239,
-    "Givaudan": 52,
+    "Fraterworks": 1053,
+    "Givaudan": 116,
+    "IFF": 66,
     "IFRA NCS 51": 302,
     "IFRA Standards 51": 260,
-    "Perfumer's Apprentice": 775,
-    "PerfumersWorld": 533,
+    "Perfumer's Apprentice": 811,
+    "PerfumersWorld": 535,
     "PubChem": 185,
+    "Reference: aac-europe.com": 1,
+    "Reference: avenalab.com": 1,
+    "Reference: bedoukian.com": 1,
+    "Reference: cdn.awsli.com.br": 1,
+    "Reference: dantenatural.com": 1,
+    "Reference: darrenalan.com": 1,
+    "Reference: destilariabauru.com.br": 1,
+    "Reference: diazilla.com": 1,
+    "Reference: directpcw.com": 1,
+    "Reference: docs.edenbotanicals.com": 2,
+    "Reference: esperis.it": 1,
+    "Reference: exaflor.co": 3,
+    "Reference: files.cercomp.ufg.br": 1,
+    "Reference: iff.com": 2,
+    "Reference: img.perfumerflavorist.com": 1,
+    "Reference: jcbuck.co.uk": 13,
+    "Reference: lobachemie.com": 3,
+    "Reference: lookchem.com": 1,
+    "Reference: madarcorporation.com": 2,
+    "Reference: manuals.plus": 1,
+    "Reference: midsis.rempec.org": 1,
+    "Reference: parchem.com": 3,
+    "Reference: perflavory.com": 1,
+    "Reference: perfumiarz.com": 1,
+    "Reference: theworldguide.org": 1,
+    "Reference: ventos.com": 7,
+    "Reference: vigon.com": 1,
+    "Reference: vossenbio.com": 1,
     "Symrise": 211,
-    "Synarome": 90,
-    "dsm-firmenich": 307
+    "Synarome": 94,
+    "The Good Scents Company": 1503,
+    "dsm-firmenich": 311
   },
   "sources": {
     "Bundled identity snapshot": {
@@ -51,9 +112,9 @@
     },
     "IFF": {
       "url": "https://www.iff.com/scent/ingredients-compendium/",
-      "status": "blocked",
-      "retrieved_at": "2026-12-10T05:50:21+00:00",
-      "notes": "Direct download returned HTTP 403; supplier listings retain manufacturer attribution separately."
+      "status": "Verified public manufacturer pages",
+      "retrieved_at": "2026-12-16T02:36:21.716785+00:00",
+      "notes": "Original note-impact vectors retained; typical-use denominator not assumed."
     },
     "IFRA NCS 51": {
       "url": "https://ifrafragrance.org/safe-use/library",
@@ -91,6 +152,174 @@
       "retrieved_at": "2026-12-10T05:50:21+00:00",
       "notes": "Targeted CAS-to-synonym enrichment; no whole-PubChem import."
     },
+    "Reference: aac-europe.com": {
+      "url": "https://aac-europe.com/media/products/NEOMAGNOLAN_AAC298_AACE.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T04:58:53.562517+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: avenalab.com": {
+      "url": "https://avenalab.com/images/001SDS/COA2025/Mimosa-Absolute-Oil-03.2026.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: bedoukian.com": {
+      "url": "https://bedoukian.com/wp-content/uploads/BRI-279-Fragrance-Spec-2021.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: cdn.awsli.com.br": {
+      "url": "https://cdn.awsli.com.br/896/896511/arquivos/Mentha%20arvensis%20Essential%20Oil%20TDS.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: dantenatural.com": {
+      "url": "https://www.dantenatural.com/en/fig-seed-oil/",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: darrenalan.com": {
+      "url": "https://www.darrenalan.com/store/p/frankincense-serrata-oil",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: destilariabauru.com.br": {
+      "url": "https://www.destilariabauru.com.br/oleos-essenciais/oleo-essencial-cabreuva?variant_id=6105",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: diazilla.com": {
+      "url": "https://diazilla.com/doc/425322/scheda-tecnica-technical-datasheet",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: directpcw.com": {
+      "url": "https://www.directpcw.com/en/index.php?controller=attachment&id_attachment=17704#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: docs.edenbotanicals.com": {
+      "url": "https://docs.edenbotanicals.com/SDS/MSDS/843_Rosalina_MSDS.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: esperis.it": {
+      "url": "https://www.esperis.it/wp-content/uploads/2022/02/OLES180_TDS.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: exaflor.co": {
+      "url": "https://exaflor.co/images/HE_Anglais_-_Docs_r%C3%A9glementaires/Conv_essential_oils/MINT_LEMON_OIL_85085-49-0_TDS_V1.5.pdf#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: files.cercomp.ufg.br": {
+      "url": "https://files.cercomp.ufg.br/weby/up/59/o/AnaFl%C3%A1viaMendon%C3%A7a_2015_Vers%C3%A3oFinal.pdf#page=112",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: iff.com": {
+      "url": "https://www.iff.com/scent/lmr-compendium/melissa-oil-balkan-org-for-life/",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: img.perfumerflavorist.com": {
+      "url": "https://img.perfumerflavorist.com/files/base/allured/all/document/2008/11/pf.PF_33_11_058_02.pdf#page=2",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: jcbuck.co.uk": {
+      "url": "https://jcbuck.co.uk/product/niaouli-oil/",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: lobachemie.com": {
+      "url": "https://www.lobachemie.com/High-Purity-Solvents-03717/2ETHOXYETHANOL-CASNO-110-80-5.aspx",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: lookchem.com": {
+      "url": "https://www.lookchem.com/msds/37544/92201-50-8_Camphor-tree-ext-.html",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: madarcorporation.com": {
+      "url": "https://www.madarcorporation.com/spec-sheets/essential-oil/cade-rectified/Cade%20Rectified%20-%204560205%20All%20docs.pdf#page=12",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: manuals.plus": {
+      "url": "https://manuals.plus/m/21662e0764a21ced3dad70b762c47bb25adde852e31d565766dc0fc2e81d4579",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: midsis.rempec.org": {
+      "url": "https://midsis.rempec.org/en/find-chemical/cresols-ortho-meta-para?set_language=en",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: parchem.com": {
+      "url": "https://parchem.com/chemical-supplier-distributor/benzyl-cyanide-016856",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: perflavory.com": {
+      "url": "https://www.perflavory.com/docs/doc1613451.html",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: perfumiarz.com": {
+      "url": "https://perfumiarz.com/products/ambrostar%C2%AE?_fid=3c67daffc&_pos=5&_ss=c",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: theworldguide.org": {
+      "url": "https://www.theworldguide.org/products/anisaldehyde-diethylacetal--f076e414-35da-44f6-bed4-1fb42149ee09",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T04:58:53.562517+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: ventos.com": {
+      "url": "https://www.ventos.com/index.php/en/?codi=001_UN3HGEP5BB_3061&option=com_evsa&task=documentacion.mostrar#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: vigon.com": {
+      "url": "https://www.vigon.com/product/linalyl-benzoate/?doc=PACKET%2F500915packet.pdf&namee=LinalylBenzoateAllDocuments#page=1",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
+    "Reference: vossenbio.com": {
+      "url": "https://vossenbio.com/products/citronella-3/",
+      "status": "CAS-bound public source excerpt",
+      "retrieved_at": "2026-12-16T02:46:36.411441+00:00",
+      "notes": "Original source URL and extraction provenance retained."
+    },
     "Symrise": {
       "url": "https://www.symrise.com/scent-and-care/aroma-molecules/perfumery-ingredients/",
       "status": "collected",
@@ -104,10 +333,10 @@
       "notes": "Public compendium, explicit CAS fields; bases without CAS retained."
     },
     "The Good Scents Company": {
-      "url": "https://www.thegoodscentscompany.com/",
-      "status": "blocked",
-      "retrieved_at": "2026-12-10T05:50:21+00:00",
-      "notes": "Direct download returned HTTP 403; no data imported from the unrelated thegoodscents.company site."
+      "url": "https://www.thegoodscentscompany.com",
+      "status": "Local downloaded pages ingested",
+      "retrieved_at": "2026-12-16T01:49:58.662288+00:00",
+      "notes": "CAS-verified organoleptic properties and explicitly labelled fragrance-use statements."
     },
     "dsm-firmenich": {
       "url": "https://studio.dsm-firmenich.com/ingredients/Ingredient-Catalog",
@@ -116,52 +345,9 @@
       "notes": "Public perfumery catalogue search, filter type:ingredient_perfume."
     }
   },
-  "unified_view": {
-    "name": "ingredients",
-    "columns": [
-      "CAS",
-      "IFRA",
-      "NAMES",
-      "Source"
-    ],
-    "rows": 1592,
-    "ifra_standards": 263,
-    "ifra_limits": 4734,
-    "ncs_contributions": 1028,
-    "dataset_amendment": 51
-  },
-  "detail_page_coverage": {
-    "Fraterworks": {
-      "downloaded": 314,
-      "failed": 213,
-      "http_errors": {
-        "429": 213
-      }
-    },
-    "PerfumersWorld": {
-      "downloaded": 583,
-      "failed": 0,
-      "http_errors": {}
-    },
-    "Synarome": {
-      "downloaded": 118,
-      "failed": 0,
-      "http_errors": {}
-    },
-    "Givaudan": {
-      "downloaded": 52,
-      "failed": 105,
-      "http_errors": {
-        "200 challenge page": 105
-      }
-    }
-  },
-  "pubchem_collection": {
-    "requested": 200,
-    "results": {
-      "collected": 185,
-      "ambiguous": 3,
-      "HTTPError": 12
-    }
+  "enrichment_tables": {
+    "cas_usage_summary": 1457,
+    "catalogue_ladanon_materials": 2072,
+    "catalogue_ladanon_capture_usage": 478
   }
 }

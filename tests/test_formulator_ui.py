@@ -168,7 +168,8 @@ def test_library_switch_flushes_note_and_actions_live_in_menu(tmp_path):
     assert any(action.text()=='Trials' for action in tab.formula.root_menu.actions())
     context=tab.formula.context_menu('formula',fid)
     labels=[a.text() for a in context.actions()]
-    assert labels==['Copy…','Rename…','Export TXT…','Remove']
+    assert labels[-1]=='Convert to accord'
+    assert labels[:-1]==['Copy…','Rename…','Export TXT…','Remove']
     tab.autosave_timer.stop();tab.deleteLater()
 
 

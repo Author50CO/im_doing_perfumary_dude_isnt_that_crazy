@@ -28,7 +28,7 @@ def test_every_app_table_has_independent_resizable_columns(tmp_path):
     assert len(tables) >= 5
     for table in tables:
         assert_resizable(table)
-    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == ['Formulator', 'IFRA', 'Inventory', 'Settings']
+    assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == ['Formulator', 'Analysis', 'IFRA', 'Inventory', 'Accord', 'Settings']
     resolver.reject()
     window.close()
 

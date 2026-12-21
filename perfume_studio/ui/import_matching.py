@@ -22,7 +22,7 @@ class ImportMaterialMatchDialog(QDialog):
             combo=QComboBox();combo.setEditable(True);combo.setInsertPolicy(QComboBox.NoInsert)
             combo.addItem('Choose Inventory stock…',None);combo.addItem('Keep original (unmatched)','unmatched')
             for stock in stocks:
-                label=f"{stock['name']} | CAS {stock['cas'] or 'not set'} | {stock['predilutions'] or stock['concentration_pct'] or 100}%"
+                label=f"{'[Accord] ' if stock['accord_formula_id'] is not None else ''}{stock['name']} | CAS {stock['cas'] or 'not set'} | {stock['predilutions'] or stock['concentration_pct'] or 100}%"
                 combo.addItem(label,int(stock['id']))
             completer=QCompleter(combo.model(),combo);completer.setCaseSensitivity(Qt.CaseInsensitive)
             completer.setFilterMode(Qt.MatchContains);completer.setCompletionMode(QCompleter.PopupCompletion);combo.setCompleter(completer)

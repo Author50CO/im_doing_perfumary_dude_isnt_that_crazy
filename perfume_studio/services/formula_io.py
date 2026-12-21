@@ -481,7 +481,7 @@ def parse_pasted_formula_text(text: str, name: str = 'Pasted Formula') -> Import
 
 
 def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_materials: bool=False,
-                            overwrite_existing: bool=True) -> dict:
+                            overwrite_existing: bool=True,kind: str='formula') -> dict:
     """Store imported formulas using name-based overwrite semantics.
 
     Formula identity stays independent from Inventory. When ``overwrite_existing`` is true, an
@@ -496,6 +496,16 @@ def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_
         normalized=normalize_values_to_1000(active_values)
         preferred=(formula.name or 'Imported Formula').strip() or 'Imported Formula'
         existing=db.query('SELECT id FROM formulas WHERE name=?',(preferred,)) if overwrite_existing else []
+        if existing and db.query('SELECT kind FROM formulas WHERE id=?',(existing[0]['id'],))[0]['kind']!=kind:
+            raise ValueError('That name is already used in the other recipe library. Rename this import first.')
+        if existing and kind=='accord':
+            from perfume_studio.services.accords import validate_accord_links
+            ids=[]
+            for row in valid:
+                if row.disabled or row.match_method=='manual unmatched':continue
+                material=db.material_by_id(row.matched_material_id) if row.matched_material_id is not None else _find_material(db,row.name,row.predilution_pct,row.cas)
+                if material:ids.append(material['id'])
+            validate_accord_links(db,existing[0]['id'],ids)
         if existing:
             fid=int(existing[0]['id']);name=preferred;overwritten.append(name)
             db.execute('UPDATE formulas SET batch_g=?,fragrance_load_pct=?,ifra_category=?,notes=? WHERE id=?',
@@ -504,9 +514,9 @@ def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_
             db.execute('DELETE FROM formula_items WHERE formula_id=?',(fid,))
         else:
             name=_unique_name(db,preferred) if not overwrite_existing else preferred
-            fid=db.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes) VALUES(?,?,?,?,?)',
+            fid=db.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes,kind) VALUES(?,?,?,?,?,?)',
                            (name,formula.batch_g if formula.batch_g>0 else 100.0,
-                            formula.fragrance_load_pct if 0<formula.fragrance_load_pct<=100 else 20.0,'4',formula.notes or ''))
+                            100 if kind=='accord' else formula.fragrance_load_pct if 0<formula.fragrance_load_pct<=100 else 20.0,'4',formula.notes or '',kind))
         created.append(fid);pending=[]
         for order,(row,parts) in enumerate(zip(valid,normalized)):
             if row.match_method=='manual unmatched':m=None
@@ -520,6 +530,7 @@ def store_imported_formulas(db, formulas: list[ImportedFormula], create_missing_
             selected_pred=_selected_predilution(m,row.predilution_pct) if m else None
             pending.append((fid,mid,selected_name,row.name,int(row.disabled),selected_pred,parts,order))
         if pending:db.executemany('INSERT INTO formula_items(formula_id,material_id,material_name,original_material_name,disabled,selected_predilution_pct,parts,sort_order) VALUES(?,?,?,?,?,?,?,?)',pending)
+        if kind=='accord':db.execute('UPDATE formulas SET fragrance_load_pct=100 WHERE id=?',(fid,))
     return {'formulas':len(created),'formula_ids':created,'created_materials':0,'unmatched':unmatched,'overwritten':overwritten}
 
 

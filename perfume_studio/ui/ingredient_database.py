@@ -1,5 +1,6 @@
 """Read-only CAS-first browser for the same reference used by the application."""
 import sqlite3
+import json
 from PySide6.QtCore import QTimer,Qt
 from PySide6.QtWidgets import (
     QWidget,QVBoxLayout,QLineEdit,QLabel,QTableWidget,QTableWidgetItem,
@@ -57,6 +58,19 @@ class IngredientDatabaseTab(QWidget):
         dialog=QDialog(self);dialog.setWindowTitle(self.table.item(row,0).text());dialog.resize(850,650)
         layout=QVBoxLayout(dialog);details=QTextEdit();details.setReadOnly(True)
         details.setPlainText('\n\n'.join(f'{key}\n{self.table.item(row,col).text()}' for col,key in enumerate(self.HEADERS)))
+        properties=[]
+        for product in self.db.query("""SELECT p.name,p.source,p.metadata_json FROM catalogue_products p
+            JOIN catalogue_identifiers i ON i.product_id=p.id WHERE i.scheme='CAS' AND i.identifier=?""",(self.table.item(row,0).text(),)):
+            meta=json.loads(product['metadata_json'])
+            for field in ('Specific Gravity','density_range','Odor Life (Smelling Strip)','Tenacity on blotter'):
+                value=meta.get(field)
+                if value and any(c.isdigit() for c in str(value)):
+                    properties.append(f"{product['name']} ({product['source']}) ? {field}: {value}")
+            for field,claims in meta.get('pubchem_properties',{}).items():
+                for claim in claims:
+                    properties.append(f"{product['name']} ({product['source']}) ? {field}: {claim['value']}  {claim['url']}")
+        if properties:
+            details.setPlainText(details.toPlainText()+'\n\nPhysical properties and blotter life\n'+'\n'.join(dict.fromkeys(properties)))
         layout.addWidget(details)
         buttons=QDialogButtonBox(QDialogButtonBox.Close);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
         dialog.exec()

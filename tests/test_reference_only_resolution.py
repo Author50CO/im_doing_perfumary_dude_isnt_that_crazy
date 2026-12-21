@@ -36,9 +36,19 @@ def test_startup_ignores_old_mapping_but_preserves_existing_cas(reference):
     assert reference.query('SELECT cas FROM materials WHERE id=?',(existing,))[0]['cas']=='19700-21-1'
 
 
-def test_resolve_rechecks_filled_cas_and_saves_database_match(reference):
+def test_resolve_rechecks_filled_cas_and_saves_database_match(reference,monkeypatch):
     mid=reference.execute("INSERT INTO materials(name,cas) VALUES('Geosmin','19700-21-1')")
+    import perfume_studio.ui.main_window as module
+    seen=[]
+    class Choice:
+        def __init__(self,db,rows,parent):
+            self.rows=rows;seen.extend(rows)
+            assert parent.table.item(0,parent.COL_CAS).text()=='19700-21-1'
+        def exec(self):return QDialog.Accepted
+        def selections(self):return [(self.rows[0],{'cas':'23333-91-7','principal_name':'Geosmin','source':'Reference database'})]
+    monkeypatch.setattr(module,'EnrichResolutionDialog',Choice)
     tab=InventoryTab(reference);tab.table.selectRow(0);tab.resolve_enrich_error()
+    assert seen and seen[0]['name']=='Geosmin' 
     assert tab.table.item(0,tab.COL_CAS).text()=='23333-91-7'
     assert not tab.table.item(0,tab.COL_NAME).font().italic()
     assert tab.autosave_timer.isActive()
@@ -94,3 +104,18 @@ def test_old_user_mapping_cannot_return_through_pubchem_cache(reference,monkeypa
     monkeypatch.setattr(resolver,'_pubchem_http_get',lambda *args,**kwargs:None)
     rows=resolver.get_resolution_candidates(reference,'Geosmin',allow_online=True)
     assert all(row['cas']!='19700-21-1' for row in rows)
+
+
+def test_reenrich_cancel_preserves_existing_cas_without_auto_resolving(tmp_path,monkeypatch):
+    import perfume_studio.ui.main_window as module
+    db=Database(tmp_path/'cancel.sqlite');db.execute("INSERT INTO materials(name,cas) VALUES('Example','111-79-5')")
+    seen=[]
+    class Choice:
+        def __init__(self,db,rows,parent):seen.extend(rows)
+        def exec(self):return QDialog.Rejected
+    monkeypatch.setattr(module,'EnrichResolutionDialog',Choice)
+    tab=InventoryTab(db);tab.table.selectRow(0)
+    monkeypatch.setattr(tab,'enrich_rows',lambda rows,**kw: (_ for _ in ()).throw(AssertionError('Existing CAS must not auto-resolve')) if rows else 0)
+    tab.resolve_enrich_error()
+    assert seen and tab.table.item(0,tab.COL_CAS).text()=='111-79-5'
+    tab.close()

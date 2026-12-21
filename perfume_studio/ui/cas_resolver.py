@@ -28,7 +28,7 @@ class EnrichResolutionDialog(QDialog):
     def __init__(self,db,unresolved_rows,parent=None):
         super().__init__(parent);self.db=db;self.unresolved_rows=unresolved_rows
         self.combos=[];self.manual={};self.pending=set();self.looked_up=set();self._closed=False
-        self.setWindowTitle('Resolve CAS enrichment');self.resize(1150,600)
+        self.setWindowTitle('Enrich CAS');self.resize(1150,600)
         layout=QVBoxLayout(self)
         info=QLabel('Choose a suggested match, or enter the material’s CAS manually below. Your Inventory name is kept. Unknown CAS numbers are retained in italics.')
         info.setWordWrap(True);layout.addWidget(info)

@@ -101,8 +101,8 @@ def copy_formula(db,formula_id,name,folder_id=None):
     name=validate_name(name)
     original=db.query('SELECT * FROM formulas WHERE id=?',(formula_id,))[0]
     with db.connect() as conn:
-        fid=conn.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes,folder_id) VALUES(?,?,?,?,?,?)',
-            (name,original['batch_g'],original['fragrance_load_pct'],'4',original['notes'],folder_id)).lastrowid
+        fid=conn.execute('INSERT INTO formulas(name,batch_g,fragrance_load_pct,ifra_category,notes,folder_id,kind) VALUES(?,?,?,?,?,?,?)',
+            (name,original['batch_g'],original['fragrance_load_pct'],'4',original['notes'],folder_id,original['kind'])).lastrowid
         conn.execute('''INSERT INTO formula_items(formula_id,material_id,material_name,original_material_name,disabled,selected_predilution_pct,manual_override_pct,parts,sort_order)
             SELECT ?,material_id,material_name,original_material_name,disabled,selected_predilution_pct,manual_override_pct,parts,sort_order FROM formula_items WHERE formula_id=?''',(fid,formula_id))
     return fid
